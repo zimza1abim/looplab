@@ -28,6 +28,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.min
 
 /** What the app is busy with; [progress] is null while there is nothing to measure. */
 data class Busy(val label: String, val progress: Float?, val cancellable: Boolean)
@@ -52,6 +54,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // One thread for all media work: the GL context used for video belongs to a single thread.
     private val worker = Executors.newSingleThreadExecutor()
     private val cancelRequested = AtomicBoolean(false)
+    private val saveLock = Any()
 
     var input by mutableStateOf<MediaInfo?>(null)
         private set
@@ -179,7 +182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         result = null
     }
 
-    /** Converts every file of the batch with the same settings, one after another, saving each. */
+    /** Converts every file of the batch with the same settings in parallel, saving each. */
     fun convertAll() {
         val items = batch ?: return
         if (busy != null) return
@@ -188,49 +191,99 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cancelRequested.set(false)
         batch = items.map { it.copy(state = ItemState.Waiting) }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        busy = Busy("1/${items.size} 변환 중", 0f, true)
+        val total = items.size
+        busy = Busy("1/$total 변환 중", 0f, true)
         worker.execute {
             converter.clearOutputs()
-            var done = 0
-            var failures = 0
-            var stoppedAt = -1
-            for ((index, item) in items.withIndex()) {
-                if (cancelRequested.get()) {
-                    stoppedAt = index
-                    break
+            val done = AtomicInteger(0)
+            val failures = AtomicInteger(0)
+            val cancelledCount = AtomicInteger(0)
+            val completed = AtomicInteger(0)
+            val progressLock = Any()
+            val fractions = FloatArray(total)
+            var lastBusyPostNs = 0L
+
+            fun postBusy(force: Boolean) {
+                val now = System.nanoTime()
+                val label: String
+                val progress: Float
+                synchronized(progressLock) {
+                    if (!force && now - lastBusyPostNs < 100_000_000L) return
+                    lastBusyPostNs = now
+                    var sum = 0f
+                    for (f in fractions) sum += f
+                    val current = min(completed.get() + 1, total)
+                    label = "$current/$total 변환 중"
+                    progress = (sum / total).coerceIn(0f, 1f)
                 }
-                val label = "${index + 1}/${items.size} 변환 중"
-                setState(item.id, ItemState.Running(0f))
-                main.post { busy = Busy(label, index.toFloat() / items.size, true) }
-                val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
-                val outcome = runCatching {
-                    converter.convert(item.info, chosen, name, { fraction, _ ->
-                        setState(item.id, ItemState.Running(fraction))
-                        main.post { if (busy != null) busy = Busy(label, (index + fraction) / items.size, true) }
-                    }, cancelRequested::get)
-                }
-                val error = outcome.exceptionOrNull()
-                if (error is Cancelled) {
-                    setState(item.id, ItemState.Waiting)
-                    stoppedAt = index
-                    break
-                }
-                if (error != null) {
-                    failures++
-                    setState(item.id, ItemState.Failed(error.message ?: "변환하지 못했습니다"))
-                    continue
-                }
-                val converted = outcome.getOrThrow()
-                val saved = runCatching { saveToGallery(converted) }.getOrNull()
-                if (saved == null) failures++ else done++
-                setState(item.id, ItemState.Done(converted, saved))
+                main.post { if (busy != null) busy = Busy(label, progress, true) }
             }
+
+            val poolSize = min(Runtime.getRuntime().availableProcessors(), 4).coerceAtLeast(1)
+            val pool = Executors.newFixedThreadPool(poolSize)
+            try {
+                val futures = items.mapIndexed { index, item ->
+                    pool.submit {
+                        if (cancelRequested.get()) {
+                            cancelledCount.incrementAndGet()
+                            return@submit
+                        }
+                        setState(item.id, ItemState.Running(0f))
+                        postBusy(force = true)
+                        var lastItemPostNs = 0L
+                        val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
+                        val outcome = runCatching {
+                            converter.convert(item.info, chosen, name, { fraction, _ ->
+                                val clamped = fraction.coerceIn(0f, 1f)
+                                val now = System.nanoTime()
+                                if (now - lastItemPostNs >= 100_000_000L) {
+                                    lastItemPostNs = now
+                                    setState(item.id, ItemState.Running(clamped))
+                                }
+                                synchronized(progressLock) { fractions[index] = clamped }
+                                postBusy(force = false)
+                            }, cancelRequested::get)
+                        }
+                        val error = outcome.exceptionOrNull()
+                        if (error is Cancelled) {
+                            synchronized(progressLock) { fractions[index] = 0f }
+                            setState(item.id, ItemState.Waiting)
+                            cancelledCount.incrementAndGet()
+                            postBusy(force = true)
+                            return@submit
+                        }
+                        if (error != null) {
+                            failures.incrementAndGet()
+                            synchronized(progressLock) { fractions[index] = 1f }
+                            completed.incrementAndGet()
+                            setState(item.id, ItemState.Failed(error.message ?: "변환하지 못했습니다"))
+                            postBusy(force = true)
+                            return@submit
+                        }
+                        val converted = outcome.getOrThrow()
+                        val saved = runCatching { synchronized(saveLock) { saveToGallery(converted) } }.getOrNull()
+                        if (saved == null) failures.incrementAndGet() else done.incrementAndGet()
+                        synchronized(progressLock) { fractions[index] = 1f }
+                        completed.incrementAndGet()
+                        setState(item.id, ItemState.Done(converted, saved))
+                        postBusy(force = true)
+                    }
+                }
+                for (future in futures) {
+                    runCatching { future.get() }
+                }
+            } finally {
+                pool.shutdown()
+            }
+            val savedCount = done.get()
+            val failedCount = failures.get()
+            val abortedCount = cancelledCount.get()
             main.post {
                 busy = null
                 message = buildString {
-                    append("${items.size}개 중 ${done}개를 저장했습니다")
-                    if (failures > 0) append(" · ${failures}개 실패")
-                    if (stoppedAt >= 0) append(" · ${items.size - stoppedAt}개는 취소됨")
+                    append("${total}개 중 ${savedCount}개를 저장했습니다")
+                    if (failedCount > 0) append(" · ${failedCount}개 실패")
+                    if (abortedCount > 0) append(" · ${abortedCount}개는 취소됨")
                 }
             }
         }
