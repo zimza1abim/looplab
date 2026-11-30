@@ -51,7 +51,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val converter = Converter(app)
     private val main = Handler(Looper.getMainLooper())
 
-    // One thread for all media work: the GL context used for video belongs to a single thread.
+    // Single-file work and batch coordination run on one thread; batch items run in parallel on up
+    // to 4 pool threads, each with its own independent GL context.
     private val worker = Executors.newSingleThreadExecutor()
     private val cancelRequested = AtomicBoolean(false)
     private val saveLock = Any()
@@ -246,7 +247,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         val error = outcome.exceptionOrNull()
                         if (error is Cancelled) {
-                            synchronized(progressLock) { fractions[index] = 0f }
                             setState(item.id, ItemState.Waiting)
                             cancelledCount.incrementAndGet()
                             postBusy(force = true)
