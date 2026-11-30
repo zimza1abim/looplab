@@ -1,0 +1,413 @@
+package app.looplab
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import app.looplab.codec.Cancelled
+import app.looplab.codec.ConvertResult
+import app.looplab.codec.Converter
+import app.looplab.codec.Format
+import app.looplab.codec.MediaInfo
+import app.looplab.codec.Native
+import app.looplab.codec.Options
+import app.looplab.codec.StillImage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** What the app is busy with; [progress] is null while there is nothing to measure. */
+data class Busy(val label: String, val progress: Float?, val cancellable: Boolean)
+
+/** Where one file of a batch conversion stands. */
+sealed interface ItemState {
+    data object Waiting : ItemState
+    data class Running(val progress: Float) : ItemState
+    data class Done(val result: ConvertResult, val savedTo: String?) : ItemState
+    data class Failed(val message: String) : ItemState
+}
+
+data class BatchItem(val id: Int, val info: MediaInfo, val state: ItemState = ItemState.Waiting)
+
+/** The first web address in a piece of shared or copied text. */
+fun firstLink(text: String): String? = Regex("""https?://[^\s<>"']+""").find(text)?.value
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val converter = Converter(app)
+    private val main = Handler(Looper.getMainLooper())
+
+    // One thread for all media work: the GL context used for video belongs to a single thread.
+    private val worker = Executors.newSingleThreadExecutor()
+    private val cancelRequested = AtomicBoolean(false)
+
+    var input by mutableStateOf<MediaInfo?>(null)
+        private set
+    var options by mutableStateOf(Options(Format.GIF))
+        private set
+    var busy by mutableStateOf<Busy?>(null)
+        private set
+    var result by mutableStateOf<ConvertResult?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+
+    /** Files picked together for one batch conversion; null when a single file is open. */
+    var batch by mutableStateOf<List<BatchItem>?>(null)
+        private set
+
+    /** Batch item shown in the preview. */
+    var selectedId by mutableStateOf(-1)
+
+    // Every input gets its own private copy, so files opened together do not overwrite each other.
+    private var nextSlot = 0
+
+    /** Gallery folder the current result was saved to, or null if saving failed. */
+    var savedTo by mutableStateOf<String?>(null)
+        private set
+
+    val gifskiAvailable: Boolean = Native.hasGifski()
+
+    /**
+     * Opens a picked or shared file. When it turns out to be a still picture and the sender
+     * also gave the page it came from, the animation is looked up on that page instead.
+     */
+    fun load(uri: Uri, pageLink: String? = null) {
+        if (busy != null) return
+        busy = Busy("파일 확인 중", null, false)
+        result = null
+        cancelRequested.set(false)
+        val slot = "s${nextSlot++}"
+        worker.execute {
+            converter.clearInputs()
+            val outcome = runCatching { converter.probe(uri, slot) }.recoverCatching { error ->
+                if (error !is StillImage || pageLink == null) throw error
+                val hint = if (error.width > 0) error.width to error.height else null
+                converter.probeLink(pageLink, hint, slot, ::reportFetch, cancelRequested::get)
+            }
+            main.post { opened(outcome) }
+        }
+    }
+
+    /**
+     * Opens several files for one batch conversion, or adds them to what is already open when
+     * [append] is set. A single new file with nothing else open is opened on its own.
+     */
+    fun loadMany(uris: List<Uri>, append: Boolean = false) {
+        if (busy != null || uris.isEmpty()) return
+        val current = input
+        val existing = when {
+            !append -> emptyList()
+            batch != null -> batch!!.map { it.copy(state = ItemState.Waiting) }
+            current != null -> listOf(BatchItem(nextSlot++, current))
+            else -> emptyList()
+        }
+        if (existing.isEmpty() && uris.size == 1) {
+            load(uris[0])
+            return
+        }
+        busy = Busy("파일 확인 중", 0f, true)
+        cancelRequested.set(false)
+        val slots = uris.map { nextSlot++ }
+        worker.execute {
+            if (!append) converter.clearInputs()
+            val added = mutableListOf<BatchItem>()
+            val failed = mutableListOf<String>()
+            for ((index, uri) in uris.withIndex()) {
+                if (cancelRequested.get()) break
+                main.post { busy = Busy("파일 확인 중 ${index + 1}/${uris.size}", index.toFloat() / uris.size, true) }
+                runCatching { converter.probe(uri, "s${slots[index]}") }
+                    .onSuccess { added += BatchItem(slots[index], it) }
+                    .onFailure { failed += it.message ?: "열 수 없음" }
+            }
+            main.post {
+                busy = null
+                val all = existing + added
+                when {
+                    all.isEmpty() -> message = failed.firstOrNull() ?: "파일을 열 수 없습니다"
+                    all.size == 1 -> opened(Result.success(all[0].info))
+                    else -> {
+                        val wasOpen = input != null
+                        batch = all
+                        input = all[0].info
+                        result = null
+                        if (selectedId !in all.map { it.id }) selectedId = all[0].id
+                        if (!append || !wasOpen) options = defaultsFor(all[0].info, if (all[0].info.kind == Format.MP4) Format.GIF else Format.MP4)
+                        if (failed.isNotEmpty()) message = "${failed.size}개는 열 수 없어 뺐습니다: ${failed.first()}"
+                    }
+                }
+            }
+        }
+    }
+
+    /** Takes one file out of the batch; with one left, it is shown as a single file. */
+    fun remove(id: Int) {
+        val items = batch ?: return
+        if (busy != null) return
+        val left = items.filter { it.id != id }
+        when (left.size) {
+            0 -> reset()
+            1 -> {
+                batch = null
+                input = left[0].info
+                result = null
+            }
+            else -> {
+                batch = left
+                input = left[0].info
+                if (selectedId == id) selectedId = left[0].id
+            }
+        }
+    }
+
+    /** Closes everything that is open. */
+    fun reset() {
+        if (busy != null) return
+        batch = null
+        input = null
+        result = null
+    }
+
+    /** Converts every file of the batch with the same settings, one after another, saving each. */
+    fun convertAll() {
+        val items = batch ?: return
+        if (busy != null) return
+        // Trimming is per file, so a batch always takes whole files.
+        val chosen = options.copy(startUs = 0, endUs = Long.MAX_VALUE)
+        cancelRequested.set(false)
+        batch = items.map { it.copy(state = ItemState.Waiting) }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        busy = Busy("1/${items.size} 변환 중", 0f, true)
+        worker.execute {
+            converter.clearOutputs()
+            var done = 0
+            var failures = 0
+            var stoppedAt = -1
+            for ((index, item) in items.withIndex()) {
+                if (cancelRequested.get()) {
+                    stoppedAt = index
+                    break
+                }
+                val label = "${index + 1}/${items.size} 변환 중"
+                setState(item.id, ItemState.Running(0f))
+                main.post { busy = Busy(label, index.toFloat() / items.size, true) }
+                val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
+                val outcome = runCatching {
+                    converter.convert(item.info, chosen, name, { fraction, _ ->
+                        setState(item.id, ItemState.Running(fraction))
+                        main.post { if (busy != null) busy = Busy(label, (index + fraction) / items.size, true) }
+                    }, cancelRequested::get)
+                }
+                val error = outcome.exceptionOrNull()
+                if (error is Cancelled) {
+                    setState(item.id, ItemState.Waiting)
+                    stoppedAt = index
+                    break
+                }
+                if (error != null) {
+                    failures++
+                    setState(item.id, ItemState.Failed(error.message ?: "변환하지 못했습니다"))
+                    continue
+                }
+                val converted = outcome.getOrThrow()
+                val saved = runCatching { saveToGallery(converted) }.getOrNull()
+                if (saved == null) failures++ else done++
+                setState(item.id, ItemState.Done(converted, saved))
+            }
+            main.post {
+                busy = null
+                message = buildString {
+                    append("${items.size}개 중 ${done}개를 저장했습니다")
+                    if (failures > 0) append(" · ${failures}개 실패")
+                    if (stoppedAt >= 0) append(" · ${items.size - stoppedAt}개는 취소됨")
+                }
+            }
+        }
+    }
+
+    private fun setState(id: Int, state: ItemState) {
+        main.post { batch = batch?.map { if (it.id == id) it.copy(state = state) else it } }
+    }
+
+    /** Shares every converted file of the batch at once. */
+    fun shareAllIntent(): Intent? {
+        val results = batch.orEmpty().mapNotNull { (it.state as? ItemState.Done)?.result }
+        if (results.isEmpty()) return null
+        val app = getApplication<Application>()
+        val uris = ArrayList(results.map { FileProvider.getUriForFile(app, "${app.packageName}.files", it.file) })
+        val types = results.map { it.format.mime }.distinct()
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = types.singleOrNull() ?: "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            clipData = ClipData.newRawUri(null, uris[0]).also { clip -> uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) } }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(send, null)
+    }
+
+    /** Opens the animation or video behind a link, which may be a file or a web page. */
+    fun loadLink(link: String) {
+        if (busy != null) return
+        busy = Busy("링크에서 가져오는 중", null, true)
+        result = null
+        cancelRequested.set(false)
+        val slot = "s${nextSlot++}"
+        worker.execute {
+            converter.clearInputs()
+            val outcome = runCatching { converter.probeLink(link, null, slot, ::reportFetch, cancelRequested::get) }
+            main.post { opened(outcome) }
+        }
+    }
+
+    /** Opens whatever is on the clipboard: a copied image or a copied link. */
+    fun paste() {
+        val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
+        val clip = clipboard.primaryClip
+        val items = (0 until (clip?.itemCount ?: 0)).map { clip!!.getItemAt(it) }
+        // A copied image may carry its address as plain text or inside an HTML fragment.
+        val link = items.firstNotNullOfOrNull { item ->
+            item.text?.let { firstLink(it.toString()) } ?: item.htmlText?.let(::firstLink)
+        }
+        val image = items.firstNotNullOfOrNull { it.uri }
+        when {
+            image != null -> load(image, link)
+            link != null -> loadLink(link)
+            else -> message = "클립보드에 링크나 이미지가 없습니다"
+        }
+    }
+
+    private fun reportFetch(fraction: Float?) {
+        main.post { if (busy != null) busy = Busy("링크에서 가져오는 중", fraction, true) }
+    }
+
+    private fun opened(outcome: Result<MediaInfo>) {
+        busy = null
+        outcome.onSuccess {
+            batch = null
+            input = it
+            options = defaultsFor(it, if (it.kind == Format.MP4) Format.GIF else Format.MP4)
+        }.onFailure { if (it !is Cancelled) message = it.message ?: "파일을 열 수 없습니다" }
+    }
+
+    fun setTarget(target: Format) {
+        val info = input ?: return
+        options = defaultsFor(info, target).copy(startUs = options.startUs, endUs = options.endUs)
+    }
+
+    fun update(change: (Options) -> Options) {
+        options = change(options)
+    }
+
+    /** Video shrinks to GIF-friendly settings by default; everything else keeps its own. */
+    private fun defaultsFor(info: MediaInfo, target: Format): Options {
+        val fromVideoToAnimation = info.kind == Format.MP4 && target != Format.MP4
+        return Options(
+            target = target,
+            maxSide = if (fromVideoToAnimation) 480 else 0,
+            fps = if (fromVideoToAnimation) 15 else 0,
+        )
+    }
+
+    fun convert() {
+        val info = input ?: return
+        if (busy != null) return
+        val chosen = options
+        cancelRequested.set(false)
+        busy = Busy("변환 중", 0f, true)
+        val name = "Looplab_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        worker.execute {
+            converter.clearOutputs()
+            val outcome = runCatching {
+                converter.convert(info, chosen, name, { fraction, attempt ->
+                    val label = if (attempt > 1) "용량 맞추는 중 (${attempt}번째 시도)" else "변환 중"
+                    main.post { if (busy != null) busy = Busy(label, fraction, true) }
+                }, cancelRequested::get)
+            }
+            // A finished conversion goes straight to the gallery.
+            val saved = outcome.mapCatching { saveToGallery(it) }
+            main.post {
+                busy = null
+                outcome.onSuccess {
+                    result = it
+                    savedTo = saved.getOrNull()
+                    message = saved.fold({ folder -> "$folder 폴더에 저장했습니다" }, { e -> "저장하지 못했습니다: ${e.message}" })
+                }.onFailure {
+                    if (it !is Cancelled) message = it.message ?: "변환하지 못했습니다"
+                }
+            }
+        }
+    }
+
+    fun cancel() = cancelRequested.set(true)
+
+    /** Retries saving after the automatic save failed. */
+    fun save() {
+        val done = result ?: return
+        if (busy != null) return
+        busy = Busy("저장 중", null, false)
+        worker.execute {
+            val outcome = runCatching { saveToGallery(done) }
+            main.post {
+                busy = null
+                savedTo = outcome.getOrNull()
+                message = outcome.fold({ "$it 폴더에 저장했습니다" }, { "저장하지 못했습니다: ${it.message}" })
+            }
+        }
+    }
+
+    private fun saveToGallery(done: ConvertResult): String {
+        val app = getApplication<Application>()
+        val video = done.format == Format.MP4
+        val folder = (if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/Looplab"
+        val collection = if (video) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, done.file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, done.format.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = app.contentResolver
+        val uri = resolver.insert(collection, values) ?: error("저장 위치를 만들 수 없습니다")
+        try {
+            resolver.openOutputStream(uri)!!.use { out -> done.file.inputStream().use { it.copyTo(out) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+        return folder
+    }
+
+    fun shareIntent(): Intent? {
+        val done = result ?: return null
+        val app = getApplication<Application>()
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", done.file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = done.format.mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri(null, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(send, null)
+    }
+
+    override fun onCleared() {
+        cancelRequested.set(true)
+        worker.shutdown()
+    }
+}
