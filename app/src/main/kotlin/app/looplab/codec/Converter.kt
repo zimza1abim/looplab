@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -262,42 +263,88 @@ class Converter(private val context: Context) {
         var attempts = 1
         var run: Run
 
-        if (options.targetBytes <= 0 || seconds <= 0.0) {
-            run = runOnce(info, options, 1f, 0, startUs, endUs, out, { progress(it, 1) }, cancelled)
-        } else if (options.target == Format.MP4) {
-            // Video bitrate is predictable, so the limit is turned into a bitrate up front and
-            // only corrected if the encoder overshoots.
-            val audioBits = if (keepsAudio(info, options)) 192_000 * seconds else 0.0
-            var bitrate = max(60_000.0, (options.targetBytes * 8 * 0.96 - audioBits) / seconds)
-            // An encoder stops obeying the bitrate once there are too few bits per pixel, so
-            // the picture shrinks first when the limit is that tight, and again on every retry.
-            val pixelsPerSecond = info.width.toDouble() * info.height * min(info.frameRate, 30f) *
-                outputSize(info.width, info.height, options.maxSide, 1f).let { it.first.toDouble() / info.width }.let { it * it }
-            var scale = sqrt(bitrate / pixelsPerSecond / 0.03).coerceIn(0.1, 1.0).toFloat()
-            while (true) {
-                run = runOnce(info, options, scale, bitrate.toInt(), startUs, endUs, out, { progress(it, attempts) }, cancelled)
-                if (run.bytes <= options.targetBytes || attempts >= 6) break
-                val ratio = options.targetBytes.toDouble() / run.bytes
-                bitrate = max(40_000.0, bitrate * ratio * 0.93)
-                scale *= sqrt(ratio * 0.93).toFloat()
-                attempts++
+        if (cancelled()) throw Cancelled()
+        val egl = Egl()
+        try {
+            if (options.targetBytes <= 0 || seconds <= 0.0) {
+                if (cancelled()) throw Cancelled()
+                run = runOnce(egl, info, options, 1f, 0, startUs, endUs, out, { progress(it, 1) }, cancelled)
+            } else if (options.target == Format.MP4) {
+                // Video bitrate is predictable, so the limit is turned into a bitrate up front and
+                // only corrected if the encoder overshoots.
+                val audioBits = if (keepsAudio(info, options)) 192_000 * seconds else 0.0
+                var bitrate = max(60_000.0, (options.targetBytes * 8 * 0.96 - audioBits) / seconds)
+                // An encoder stops obeying the bitrate once there are too few bits per pixel, so
+                // the picture shrinks first when the limit is that tight, and again on every retry.
+                val pixelsPerSecond = info.width.toDouble() * info.height * min(info.frameRate, 30f) *
+                    outputSize(info.width, info.height, options.maxSide, 1f).let { it.first.toDouble() / info.width }.let { it * it }
+                var scale = sqrt(bitrate / pixelsPerSecond / 0.03).coerceIn(0.1, 1.0).toFloat()
+                if (cancelled()) throw Cancelled()
+                while (true) {
+                    if (cancelled()) throw Cancelled()
+                    run = runOnce(egl, info, options, scale, bitrate.toInt(), startUs, endUs, out, { progress(it, attempts) }, cancelled)
+                    if (run.bytes <= options.targetBytes) {
+                        Log.d(
+                            LOG_TAG,
+                            "MP4 success: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=${bitrate.toInt()}",
+                        )
+                        break
+                    }
+                    if (attempts >= 6) {
+                        Log.d(
+                            LOG_TAG,
+                            "MP4 give-up: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=${bitrate.toInt()}",
+                        )
+                        break
+                    }
+                    val ratio = options.targetBytes.toDouble() / run.bytes
+                    bitrate = max(40_000.0, bitrate * ratio * 0.93)
+                    scale *= sqrt(ratio * 0.93).toFloat()
+                    Log.d(
+                        LOG_TAG,
+                        "MP4 retry: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=${bitrate.toInt()}",
+                    )
+                    attempts++
+                }
+            } else {
+                // GIF and WebP sizes depend on the content. A one-second sample from the middle
+                // gives a first estimate; the real result then corrects it.
+                var scale = 1f
+                if (seconds > 2.5) {
+                    if (cancelled()) throw Cancelled()
+                    val middle = startUs + ((endUs - startUs) / 2) - 500_000
+                    val sample = runOnce(egl, info, options, 1f, 0, middle, middle + 1_000_000, out, { progress(it * 0.1f, 1) }, cancelled)
+                    val estimate = sample.bytes * seconds
+                    if (estimate > options.targetBytes) scale = (sqrt(options.targetBytes / estimate) * 0.97).toFloat()
+                }
+                if (cancelled()) throw Cancelled()
+                while (true) {
+                    if (cancelled()) throw Cancelled()
+                    run = runOnce(egl, info, options, scale, 0, startUs, endUs, out, { progress(it, attempts) }, cancelled)
+                    if (run.bytes <= options.targetBytes) {
+                        Log.d(
+                            LOG_TAG,
+                            "${options.target.name} success: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=0",
+                        )
+                        break
+                    }
+                    if (attempts >= 5 || min(run.width, run.height) <= 32) {
+                        Log.d(
+                            LOG_TAG,
+                            "${options.target.name} give-up: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=0",
+                        )
+                        break
+                    }
+                    scale *= (sqrt(options.targetBytes.toDouble() / run.bytes) * 0.93).toFloat()
+                    Log.d(
+                        LOG_TAG,
+                        "${options.target.name} retry: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=0",
+                    )
+                    attempts++
+                }
             }
-        } else {
-            // GIF and WebP sizes depend on the content. A one-second sample from the middle
-            // gives a first estimate; the real result then corrects it.
-            var scale = 1f
-            if (seconds > 2.5) {
-                val middle = startUs + ((endUs - startUs) / 2) - 500_000
-                val sample = runOnce(info, options, 1f, 0, middle, middle + 1_000_000, out, { progress(it * 0.1f, 1) }, cancelled)
-                val estimate = sample.bytes * seconds
-                if (estimate > options.targetBytes) scale = (sqrt(options.targetBytes / estimate) * 0.97).toFloat()
-            }
-            while (true) {
-                run = runOnce(info, options, scale, 0, startUs, endUs, out, { progress(it, attempts) }, cancelled)
-                if (run.bytes <= options.targetBytes || attempts >= 5 || min(run.width, run.height) <= 32) break
-                scale *= (sqrt(options.targetBytes.toDouble() / run.bytes) * 0.93).toFloat()
-                attempts++
-            }
+        } finally {
+            egl.close()
         }
 
         return ConvertResult(
@@ -310,6 +357,7 @@ class Converter(private val context: Context) {
     private class Run(val width: Int, val height: Int, val bytes: Long, val detail: String)
 
     private fun runOnce(
+        egl: Egl,
         info: MediaInfo,
         options: Options,
         scale: Float,
@@ -324,94 +372,92 @@ class Converter(private val context: Context) {
         var detail = ""
         var size = 0 to 0
         try {
-            Egl().use { egl ->
-                val source: FrameSource = if (info.kind == Format.MP4) {
-                    VideoSource(egl, openInput(info), startUs, endUs)
-                } else {
-                    AnimSource(info.localPath!!, info.kind == Format.WEBP, startUs, endUs)
+            val source: FrameSource = if (info.kind == Format.MP4) {
+                VideoSource(egl, openInput(info), startUs, endUs)
+            } else {
+                AnimSource(info.localPath!!, info.kind == Format.WEBP, startUs, endUs)
+            }
+            source.use {
+                val speed = options.speed
+                val sourceRate = source.frameRate * speed
+                val fps = if (options.fps > 0) min(options.fps.toFloat(), sourceRate) else min(sourceRate, 60f)
+                size = outputSize(source.width, source.height, options.maxSide, scale)
+                if (options.target == Format.MP4) size = Mp4Sink.fitSize(size.first, size.second)
+                val (w, h) = size
+                source.start(w, h)
+
+                val sink: FrameSink = when (options.target) {
+                    Format.GIF ->
+                        if (options.gifski) {
+                            detail = "Gifski"
+                            NativeSink(Native.gifskiOpen(out.path, w, h, 90), w, h)
+                        } else {
+                            val threshold = when (options.quality) {
+                                Quality.LOW -> 147
+                                Quality.MEDIUM -> 48
+                                Quality.HIGH -> 12
+                            }
+                            NativeSink(Native.gifOpen(out.path, w, h, threshold, true, options.background), w, h)
+                        }
+
+                    Format.WEBP -> {
+                        val (quality, method) = when (options.quality) {
+                            Quality.LOW -> 55f to 1
+                            Quality.MEDIUM -> 75f to 2
+                            Quality.HIGH -> 90f to 4
+                        }
+                        NativeSink(Native.webpOpen(out.path, w, h, quality, method, false), w, h)
+                    }
+
+                    Format.MP4 -> {
+                        val bitsPerPixel = when (options.quality) {
+                            Quality.LOW -> 0.06
+                            Quality.MEDIUM -> 0.11
+                            Quality.HIGH -> 0.2
+                        }
+                        val natural = (bitsPerPixel * w * h * fps).toInt().coerceIn(150_000, 60_000_000)
+                        val bitrate = if (bitrateOverride > 0) min(bitrateOverride, natural) else natural
+                        val audio = if (keepsAudio(info, options)) {
+                            AudioCopier(openInput(info), startUs, endUs)
+                        } else {
+                            null
+                        }
+                        val mp4 = try {
+                            Mp4Sink(egl, out.path, w, h, bitrate, fps.roundToInt(), options.background, audio)
+                        } catch (e: Exception) {
+                            audio?.close()
+                            throw e
+                        }
+                        detail = "${mp4.encoderName} · ${bitrate / 1000}kbps"
+                        ClosingSink(mp4, audio)
+                    }
                 }
-                source.use {
-                    val speed = options.speed
-                    val sourceRate = source.frameRate * speed
-                    val fps = if (options.fps > 0) min(options.fps.toFloat(), sourceRate) else min(sourceRate, 60f)
-                    size = outputSize(source.width, source.height, options.maxSide, scale)
-                    if (options.target == Format.MP4) size = Mp4Sink.fitSize(size.first, size.second)
-                    val (w, h) = size
-                    source.start(w, h)
 
-                    val sink: FrameSink = when (options.target) {
-                        Format.GIF ->
-                            if (options.gifski) {
-                                detail = "Gifski"
-                                NativeSink(Native.gifskiOpen(out.path, w, h, 90), w, h)
-                            } else {
-                                val threshold = when (options.quality) {
-                                    Quality.LOW -> 147
-                                    Quality.MEDIUM -> 48
-                                    Quality.HIGH -> 12
-                                }
-                                NativeSink(Native.gifOpen(out.path, w, h, threshold, true, options.background), w, h)
-                            }
-
-                        Format.WEBP -> {
-                            val (quality, method) = when (options.quality) {
-                                Quality.LOW -> 55f to 1
-                                Quality.MEDIUM -> 75f to 2
-                                Quality.HIGH -> 90f to 4
-                            }
-                            NativeSink(Native.webpOpen(out.path, w, h, quality, method, false), w, h)
-                        }
-
-                        Format.MP4 -> {
-                            val bitsPerPixel = when (options.quality) {
-                                Quality.LOW -> 0.06
-                                Quality.MEDIUM -> 0.11
-                                Quality.HIGH -> 0.2
-                            }
-                            val natural = (bitsPerPixel * w * h * fps).toInt().coerceIn(150_000, 60_000_000)
-                            val bitrate = if (bitrateOverride > 0) min(bitrateOverride, natural) else natural
-                            val audio = if (keepsAudio(info, options)) {
-                                AudioCopier(openInput(info), startUs, endUs)
-                            } else {
-                                null
-                            }
-                            val mp4 = try {
-                                Mp4Sink(egl, out.path, w, h, bitrate, fps.roundToInt(), options.background, audio)
-                            } catch (e: Exception) {
-                                audio?.close()
-                                throw e
-                            }
-                            detail = "${mp4.encoderName} · ${bitrate / 1000}kbps"
-                            ClosingSink(mp4, audio)
-                        }
+                sink.use {
+                    // Frames are picked on a fixed time grid so the output averages the
+                    // requested rate whatever the source's own rate is.
+                    // GIF cannot show frames closer than 20 ms apart, and sped-up output
+                    // is capped at 60 frames a second; the grid is laid out in source time.
+                    val floorUs = if (options.target == Format.GIF) 20_000L else if (speed > 1f) 16_666L else 0L
+                    val outIntervalUs = max(if (options.fps > 0) 1_000_000L / options.fps else 0L, floorUs)
+                    val intervalUs = (outIntervalUs * speed).toLong()
+                    val toleranceUs = 2_000L
+                    var minPts = 0L
+                    var base = -1L
+                    var last = -1L
+                    while (true) {
+                        if (cancelled()) throw Cancelled()
+                        val pts = source.advance(minPts)
+                        if (pts < 0) break
+                        if (base < 0) base = pts
+                        sink.write(source, ((pts - base) / speed).toLong())
+                        last = pts - base
+                        minPts = if (intervalUs > 0) ((pts + toleranceUs) / intervalUs + 1) * intervalUs - toleranceUs else pts + 1
+                        if (source.durationUs > 0) progress((pts.toFloat() / source.durationUs).coerceIn(0f, 1f))
                     }
-
-                    sink.use {
-                        // Frames are picked on a fixed time grid so the output averages the
-                        // requested rate whatever the source's own rate is.
-                        // GIF cannot show frames closer than 20 ms apart, and sped-up output
-                        // is capped at 60 frames a second; the grid is laid out in source time.
-                        val floorUs = if (options.target == Format.GIF) 20_000L else if (speed > 1f) 16_666L else 0L
-                        val outIntervalUs = max(if (options.fps > 0) 1_000_000L / options.fps else 0L, floorUs)
-                        val intervalUs = (outIntervalUs * speed).toLong()
-                        val toleranceUs = 2_000L
-                        var minPts = 0L
-                        var base = -1L
-                        var last = -1L
-                        while (true) {
-                            if (cancelled()) throw Cancelled()
-                            val pts = source.advance(minPts)
-                            if (pts < 0) break
-                            if (base < 0) base = pts
-                            sink.write(source, ((pts - base) / speed).toLong())
-                            last = pts - base
-                            minPts = if (intervalUs > 0) ((pts + toleranceUs) / intervalUs + 1) * intervalUs - toleranceUs else pts + 1
-                            if (source.durationUs > 0) progress((pts.toFloat() / source.durationUs).coerceIn(0f, 1f))
-                        }
-                        if (last < 0) throw IOException("선택한 구간에 프레임이 없습니다")
-                        val frameUs = max(10_000L, (1_000_000 / fps).toLong())
-                        sink.finish((max(source.durationUs - base, last + min(frameUs, 100_000L)) / speed).toLong())
-                    }
+                    if (last < 0) throw IOException("선택한 구간에 프레임이 없습니다")
+                    val frameUs = max(10_000L, (1_000_000 / fps).toLong())
+                    sink.finish((max(source.durationUs - base, last + min(frameUs, 100_000L)) / speed).toLong())
                 }
             }
         } catch (e: Exception) {
@@ -430,6 +476,7 @@ class Converter(private val context: Context) {
     }
 
     companion object {
+        private const val LOG_TAG = "LooplabConvert"
         private const val AMBIENT_SIDE = 24
         private const val MAX_PIXELS = 36_000_000L
 
