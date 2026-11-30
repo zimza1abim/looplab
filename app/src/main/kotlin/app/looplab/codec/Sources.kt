@@ -125,6 +125,9 @@ class VideoSource(
     private var outWidth = 0
     private var outHeight = 0
     private lateinit var frame: ByteBuffer
+    private val pboIds = IntArray(2)
+    private var pboEnabled = false
+    private var pboIndex = 0
     private val bufferInfo = MediaCodec.BufferInfo()
     private var inputDone = false
     private var done = false
@@ -173,6 +176,7 @@ class VideoSource(
         oesBlitter = Blitter(external = true)
         plainBlitter = Blitter(external = false)
         oesTexture = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        initPbos(frame.capacity())
 
         // A plain bilinear sample skips most source pixels once the picture shrinks a lot. For
         // those cases the frame goes through a mipmapped texture first.
@@ -314,9 +318,116 @@ class VideoSource(
     override fun read(): ByteBuffer {
         egl.makeCurrent(pbuffer!!)
         draw(-1f)
-        frame.position(0)
+        if (pboEnabled && readWithPbo()) return frame
+        return readSync()
+    }
+
+    private fun initPbos(frameBytes: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || frameBytes <= 0) return
+        while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* drain */ }
+        GLES30.glGenBuffers(pboIds.size, pboIds, 0)
+        if (GLES20.glGetError() != GLES20.GL_NO_ERROR || pboIds.any { it == 0 }) {
+            releasePbos()
+            return
+        }
+        for (pbo in pboIds) {
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo)
+            GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, frameBytes, null, GLES30.GL_STREAM_READ)
+            if (GLES20.glGetError() != GLES20.GL_NO_ERROR) {
+                releasePbos()
+                return
+            }
+        }
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        pboIndex = 0
+        pboEnabled = true
+    }
+
+    private fun readWithPbo(): Boolean {
+        val frameBytes = frame.capacity()
+        val pbo = pboIds[pboIndex]
+        pboIndex = (pboIndex + 1) and 1
+
+        var sync = 0L
+        var mapped = false
+        try {
+            while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* drain */ }
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, pbo)
+            GLES30.glReadPixels(0, 0, outWidth, outHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, 0)
+            if (GLES20.glGetError() != GLES20.GL_NO_ERROR) {
+                releasePbos()
+                return false
+            }
+
+            sync = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+            if (sync == 0L) {
+                releasePbos()
+                return false
+            }
+            GLES20.glFlush()
+
+            val waitStatus = GLES30.glClientWaitSync(
+                sync,
+                GLES30.GL_SYNC_FLUSH_COMMANDS_BIT,
+                PBO_SYNC_TIMEOUT_NS,
+            )
+            GLES30.glDeleteSync(sync)
+            sync = 0L
+            if (waitStatus != GLES30.GL_ALREADY_SIGNALED && waitStatus != GLES30.GL_CONDITION_SATISFIED) {
+                releasePbos()
+                return false
+            }
+
+            val buffer = GLES30.glMapBufferRange(
+                GLES30.GL_PIXEL_PACK_BUFFER,
+                0,
+                frameBytes,
+                GLES30.GL_MAP_READ_BIT,
+            ) as? ByteBuffer
+            if (buffer == null || buffer.remaining() < frameBytes) {
+                if (buffer != null) {
+                    GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+                }
+                releasePbos()
+                return false
+            }
+            mapped = true
+            frame.clear()
+            buffer.position(0)
+            buffer.limit(frameBytes)
+            frame.put(buffer)
+            frame.position(0)
+
+            val unmapped = GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+            mapped = false
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+            if (!unmapped) {
+                releasePbos()
+                return false
+            }
+            return true
+        } finally {
+            if (sync != 0L) GLES30.glDeleteSync(sync)
+            if (mapped) GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        }
+    }
+
+    private fun readSync(): ByteBuffer {
+        frame.clear()
         GLES20.glReadPixels(0, 0, outWidth, outHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, frame)
+        frame.position(0)
         return frame
+    }
+
+    private fun releasePbos() {
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        if (pboIds.any { it != 0 }) {
+            GLES30.glDeleteBuffers(pboIds.size, pboIds, 0)
+            pboIds.fill(0)
+        }
+        pboEnabled = false
+        pboIndex = 0
     }
 
     override fun close() {
@@ -325,8 +436,18 @@ class VideoSource(
         runCatching { surface?.release() }
         runCatching { surfaceTexture?.release() }
         callbackThread?.quitSafely()
-        pbuffer?.let { egl.destroy(it) }
+        pbuffer?.let {
+            runCatching {
+                egl.makeCurrent(it)
+                releasePbos()
+            }
+            egl.destroy(it)
+        }
         runCatching { extractor.release() }
         runCatching { file.close() }
+    }
+
+    private companion object {
+        private const val PBO_SYNC_TIMEOUT_NS = 5_000_000_000L
     }
 }
