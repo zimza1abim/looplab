@@ -199,7 +199,7 @@ private fun Header(hasInput: Boolean, enabled: Boolean, pickFromGallery: () -> U
                 stringResource(R.string.app_name),
                 style = TextStyle(brush = Brush.linearGradient(listOf(Look.Ink, Color(0xFFCFC6FF))), fontSize = Look.TypeMetric, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
             )
-            Text(stringResource(R.string.header_formats), color = Look.Dim, fontSize = Look.TypeCaption, letterSpacing = 1.2.sp)
+            Text(stringResource(R.string.header_formats), color = Look.Dim, fontSize = Look.TypeBody, letterSpacing = 1.2.sp)
         }
         if (hasInput) {
             Row(horizontalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
@@ -213,7 +213,7 @@ private fun Header(hasInput: Boolean, enabled: Boolean, pickFromGallery: () -> U
 
 @Composable
 private fun HeaderButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = "$label 열기", onClick = onClick).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceSm)) {
+    Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = stringResource(R.string.cd_open_action, label), onClick = onClick).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceSm)) {
         Text(label, color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Normal)
     }
 }
@@ -305,7 +305,7 @@ private fun EmptyState(
 @Composable
 private fun PickTile(title: String, caption: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, glyph: DrawScope.() -> Unit) {
     Column(
-        modifier.glass(Look.RadiusCard).pressable(enabled = enabled, onClickLabel = "$title 열기", onClick = onClick).padding(vertical = Look.SpaceXl),
+        modifier.glass(Look.RadiusCard).pressable(enabled = enabled, onClickLabel = stringResource(R.string.cd_open_action, title), onClick = onClick).padding(vertical = Look.SpaceXl),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Look.SpaceXs),
     ) {
         Canvas(Modifier.size(34.dp).clearAndSetSemantics { }) { glyph() }
@@ -448,27 +448,27 @@ internal fun InfoStrip(facts: List<Pair<String, String>>) {
     val largeFont = LocalDensity.current.fontScale >= 1.3f
     if (largeFont) {
         Column(
-            Modifier.fillMaxWidth().glass(24.dp).padding(horizontal = 18.dp, vertical = 15.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().glass(Look.RadiusControl).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceLg),
+            verticalArrangement = Arrangement.spacedBy(Look.SpaceMd),
         ) {
             facts.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Look.SpaceMd)) {
                     pair.forEach { (label, value) ->
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Look.SpaceXs)) {
                             Caption(label)
-                            Text(value, color = Look.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Text(value, color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                         }
                     }
                 }
             }
         }
     } else {
-        Row(Modifier.fillMaxWidth().glass(24.dp).padding(vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().glass(Look.RadiusControl).padding(vertical = Look.SpaceLg), verticalAlignment = Alignment.CenterVertically) {
             facts.forEachIndexed { index, (label, value) ->
                 if (index > 0) Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.1f)))
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Look.SpaceXs)) {
                     Caption(label)
-                    Text(value, color = Look.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Text(value, color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -514,18 +514,18 @@ private fun ResultCard(result: ConvertResult, input: MediaInfo, savedTo: String?
                     }
                 }
                 val facts = listOfNotNull(
-                    "${secondsLabel(result.elapsedMs * 1000)} 걸림",
-                    if (result.attempts > 1) "${result.attempts}번 시도" else null,
+                    stringResource(R.string.result_elapsed, secondsLabel(result.elapsedMs * 1000)),
+                    if (result.attempts > 1) stringResource(R.string.result_attempts, result.attempts) else null,
                     if (result.detail == "Gifski") "Gifski" else null,
                 ).joinToString(" · ")
                 Text(facts, color = Look.Dim, fontSize = Look.TypeCaption)
                 Text(
-                    if (savedTo != null) "✓ $savedTo 에 저장됨" else stringResource(R.string.result_not_saved),
+                    if (savedTo != null) stringResource(R.string.result_saved_to, savedTo) else stringResource(R.string.result_not_saved),
                     color = if (savedTo != null) Look.Good else MaterialTheme.colorScheme.error, fontSize = Look.TypeCaption, fontWeight = FontWeight.Normal,
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(Look.SpaceSm), horizontalAlignment = Alignment.End) {
-                Box(Modifier.clip(CircleShape).background(Look.Ink).pressable(enabled = enabled, onClickLabel = "결과 공유", onClick = onShare).padding(horizontal = Look.SpaceXl, vertical = Look.SpaceMd)) {
+                Box(Modifier.clip(CircleShape).background(Look.Ink).pressable(enabled = enabled, onClickLabel = stringResource(R.string.cd_share_result), onClick = onShare).padding(horizontal = Look.SpaceXl, vertical = Look.SpaceMd)) {
                     Text(stringResource(R.string.action_share), color = Look.Base, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
                 }
                 if (savedTo == null) {
@@ -604,7 +604,7 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Caption(stringResource(R.string.option_trim), Modifier.weight(1f))
                 Text(
-                    "${tenths(start)} – ${tenths(end)}초  ·  ${tenths((end - start) / options.speed)}초 분량",
+                    stringResource(R.string.fmt_trim_summary, tenths(start), tenths(end), tenths((end - start) / options.speed)),
                     color = Look.Pink, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -709,7 +709,11 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
         AnimatedContent(busy != null, transitionSpec = { fadeIn(tween(Look.MotionEnter)) togetherWith fadeOut(tween(Look.MotionPress)) }, label = "action") { working ->
             if (!working || busy == null) {
                 val count = model.batch?.size
-                val ctaLabel = (if (count != null) "${count}개 " else "") + "${model.options.target.label}로 변환"
+                val ctaLabel = if (count != null) {
+                    stringResource(R.string.cta_convert_batch, count, model.options.target.label)
+                } else {
+                    stringResource(R.string.cta_convert_single, model.options.target.label)
+                }
                 Box(
                     Modifier.fillMaxWidth().height(60.dp)
                         .clip(CircleShape).background(Look.Accent)
@@ -766,7 +770,7 @@ private fun AddFiles(title: String, enabled: Boolean, addFromGallery: () -> Unit
         Text("＋  $title", color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Normal, modifier = Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
             for ((label, action) in listOf(stringResource(R.string.action_gallery) to addFromGallery, stringResource(R.string.action_files) to addFromFiles)) {
-                Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = "$label 에서 추가", onClick = action).padding(horizontal = Look.SpaceMd, vertical = Look.SpaceSm)) {
+                Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = stringResource(R.string.cd_add_from, label), onClick = action).padding(horizontal = Look.SpaceMd, vertical = Look.SpaceSm)) {
                     Text(label, color = Look.Ink, fontSize = Look.TypeBody)
                 }
             }
@@ -804,13 +808,18 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
         }
         InfoStrip(
             if (done != null) {
-                listOf("형식" to done.format.label, "크기" to "${done.width}×${done.height}", "길이" to secondsLabel(done.durationUs), "용량" to bytesLabel(done.bytes))
+                listOf(
+                    stringResource(R.string.fact_format) to done.format.label,
+                    stringResource(R.string.fact_size) to "${done.width}×${done.height}",
+                    stringResource(R.string.fact_duration) to secondsLabel(done.durationUs),
+                    stringResource(R.string.fact_bytes) to bytesLabel(done.bytes),
+                )
             } else {
                 listOf(
-                    "형식" to if (info.kind == Format.MP4) "동영상" else info.kind.label,
-                    "크기" to "${info.width}×${info.height}",
-                    "길이" to if (info.durationUs > 0) secondsLabel(info.durationUs) else "–",
-                    "용량" to if (info.sizeBytes > 0) bytesLabel(info.sizeBytes) else "–",
+                    stringResource(R.string.fact_format) to if (info.kind == Format.MP4) stringResource(R.string.kind_video) else info.kind.label,
+                    stringResource(R.string.fact_size) to "${info.width}×${info.height}",
+                    stringResource(R.string.fact_duration) to if (info.durationUs > 0) secondsLabel(info.durationUs) else "–",
+                    stringResource(R.string.fact_bytes) to if (info.sizeBytes > 0) bytesLabel(info.sizeBytes) else "–",
                 )
             },
         )
@@ -818,29 +827,30 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
         val finished = batch.mapNotNull { it.state as? ItemState.Done }
         AnimatedVisibility(finished.isNotEmpty() && enabled, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Look.RadiusCard))
                     .background(Brush.linearGradient(listOf(Look.Violet.copy(alpha = 0.28f), Look.Pink.copy(alpha = 0.16f))))
-                    .border(BorderStroke(1.dp, Look.Edge), RoundedCornerShape(28.dp)).padding(18.dp),
+                    .border(BorderStroke(1.dp, Look.Edge), RoundedCornerShape(Look.RadiusCard)).padding(Look.SpaceLg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${finished.size}/${batch.size}개 완료", color = Look.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Text("모두 합쳐 ${bytesLabel(finished.sumOf { it.result.bytes })}", color = Look.Dim, fontSize = 13.sp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Look.SpaceXs)) {
+                    Text(stringResource(R.string.batch_done_summary, finished.size, batch.size), color = Look.Ink, fontSize = Look.TypeEmptyTitle, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.batch_total_bytes, bytesLabel(finished.sumOf { it.result.bytes })), color = Look.Dim, fontSize = Look.TypeBody)
                     val folders = finished.mapNotNull { it.savedTo }.distinct()
-                    if (folders.isNotEmpty()) Text("✓ ${folders.joinToString(", ")} 에 저장됨", color = Look.Good, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    if (folders.isNotEmpty()) Text(stringResource(R.string.result_saved_to, folders.joinToString(", ")), color = Look.Good, fontSize = Look.TypeBody, fontWeight = FontWeight.Normal)
                 }
+                val shareAllLabel = stringResource(R.string.action_share_all)
                 Box(
-                    Modifier.clip(CircleShape).background(Look.Ink).pressable(onClickLabel = "모두 공유") { model.shareAllIntent()?.let(context::startActivity) }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    Modifier.clip(CircleShape).background(Look.Ink).pressable(onClickLabel = shareAllLabel) { model.shareAllIntent()?.let(context::startActivity) }
+                        .padding(horizontal = Look.SpaceXl, vertical = Look.SpaceMd),
                 ) {
-                    Text("모두 공유", color = Look.Base, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(shareAllLabel, color = Look.Base, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         Column(Modifier.fillMaxWidth().glass(Look.RadiusCard).padding(vertical = Look.SpaceSm)) {
             Row(Modifier.padding(start = Look.SpaceLg, end = Look.SpaceLg, top = Look.SpaceSm, bottom = Look.SpaceXs), verticalAlignment = Alignment.CenterVertically) {
-                Caption("파일 ${batch.size}개", Modifier.weight(1f))
+                Caption(stringResource(R.string.batch_files_count, batch.size), Modifier.weight(1f))
                 if (enabled) {
                     Text(
                         stringResource(R.string.action_clear_all), color = Look.Dim, fontSize = Look.TypeBody,
@@ -856,12 +866,12 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
                 )
             }
             batch.forEachIndexed { index, item ->
-                if (index > 0) Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
+                if (index > 0) Box(Modifier.padding(horizontal = Look.SpaceLg).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
                 BatchRow(index, item, item.id == selected.id, enabled, onSelect = { model.selectedId = item.id }, onRemove = { model.remove(item.id) })
             }
         }
 
-        AddFiles("파일 추가", enabled, addFromGallery, addFromFiles)
+        AddFiles(stringResource(R.string.add_files_batch), enabled, addFromGallery, addFromFiles)
 
         Options(model, batch.first().info, enabled, batch.map { it.info })
         Spacer(Modifier.height(128.dp))
@@ -872,58 +882,62 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
 private fun BatchRow(index: Int, item: BatchItem, selected: Boolean, enabled: Boolean, onSelect: () -> Unit, onRemove: () -> Unit) {
     val info = item.info
     val state = item.state
+    val itemName = info.displayName.ifEmpty { stringResource(R.string.batch_file_fallback, index + 1) }
     Column(
         Modifier.fillMaxWidth().background(if (selected) Color.White.copy(alpha = 0.06f) else Color.Transparent)
-            .pressable(onClickLabel = "${info.displayName.ifEmpty { "파일 ${index + 1}" }} 미리보기", onClick = onSelect).padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .pressable(onClickLabel = stringResource(R.string.cd_preview_item, itemName), onClick = onSelect).padding(start = Look.SpaceLg, end = Look.SpaceMd, top = Look.SpaceMd, bottom = Look.SpaceMd),
+        verticalArrangement = Arrangement.spacedBy(Look.SpaceSm),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(30.dp).clip(CircleShape).background(if (selected) Look.Ink else Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("${index + 1}", color = if (selected) Look.Base else Look.Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("${index + 1}", color = if (selected) Look.Base else Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(info.displayName.ifEmpty { "파일 ${index + 1}" }, color = Look.Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val kind = if (info.kind == Format.MP4) "동영상" else info.kind.label
+            Spacer(Modifier.width(Look.SpaceMd))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Look.SpaceXs)) {
+                Text(itemName, color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val kind = if (info.kind == Format.MP4) stringResource(R.string.kind_video) else info.kind.label
                 Text(
                     listOfNotNull(kind, "${info.width}×${info.height}", if (info.sizeBytes > 0) bytesLabel(info.sizeBytes) else null).joinToString(" · "),
-                    color = Look.Dim, fontSize = 12.sp, maxLines = 1,
+                    color = Look.Dim, fontSize = Look.TypeCaption, maxLines = 1,
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Look.SpaceSm))
             when (state) {
-                ItemState.Waiting -> Text("대기", color = Look.Faint, fontSize = 13.sp)
-                is ItemState.Running -> Text("${(state.progress * 100).toInt()}%", color = Look.Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                ItemState.Waiting -> Text(stringResource(R.string.batch_waiting), color = Look.Faint, fontSize = Look.TypeBody)
+                is ItemState.Running -> Text("${(state.progress * 100).toInt()}%", color = Look.Pink, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
                 is ItemState.Done -> Text(
-                    (if (state.savedTo != null) "✓ " else "저장 안 됨 · ") + bytesLabel(state.result.bytes),
-                    color = if (state.savedTo != null) Look.Good else Look.Warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    (if (state.savedTo != null) "✓ " else stringResource(R.string.batch_unsaved_prefix)) + bytesLabel(state.result.bytes),
+                    color = if (state.savedTo != null) Look.Good else Look.Warn, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold,
                 )
-                is ItemState.Failed -> Text("실패", color = Look.Warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                is ItemState.Failed -> Text(stringResource(R.string.batch_failed), color = Look.Warn, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold)
             }
             if (enabled) {
-                val itemName = info.displayName.ifEmpty { "파일 ${index + 1}" }
                 Box(
-                    Modifier.size(48.dp).pressable(contentDescription = "$itemName 삭제", onClickLabel = "항목 삭제", onClick = onRemove),
+                    Modifier.size(48.dp).pressable(
+                        contentDescription = stringResource(R.string.cd_remove_named_item, itemName),
+                        onClickLabel = stringResource(R.string.cd_remove_item),
+                        onClick = onRemove,
+                    ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.size(36.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
-                        Text("✕", color = Look.Faint, fontSize = 14.sp)
+                        Text("✕", color = Look.Faint, fontSize = Look.TypeBody)
                     }
                 }
             } else {
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(Look.SpaceMd))
             }
         }
         if (state is ItemState.Running) {
-            Box(Modifier.padding(start = 42.dp, end = 10.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))) {
+            Box(Modifier.padding(start = Look.Space2xl, end = Look.SpaceMd).fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(state.progress.coerceIn(0.02f, 1f)).background(Look.Accent))
             }
         }
         if (state is ItemState.Failed) {
-            Text(state.message, color = Look.Warn, fontSize = 12.sp, modifier = Modifier.padding(start = 42.dp, end = 10.dp))
+            Text(state.message, color = Look.Warn, fontSize = Look.TypeCaption, modifier = Modifier.padding(start = Look.Space2xl, end = Look.SpaceMd))
         }
     }
 }
@@ -933,6 +947,7 @@ private fun bytesLabel(bytes: Long): String = when {
     else -> String.format(Locale.US, "%.0fKB", max(1.0, bytes / 1e3))
 }
 
-private fun secondsLabel(us: Long): String = String.format(Locale.US, "%.1f초", us / 1e6)
+@Composable
+private fun secondsLabel(us: Long): String = stringResource(R.string.fmt_seconds, us / 1e6)
 
 private fun tenths(seconds: Float): String = String.format(Locale.US, "%.1f", seconds)

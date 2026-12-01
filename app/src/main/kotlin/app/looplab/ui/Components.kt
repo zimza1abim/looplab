@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.looplab.R
 
 /** The look: near-black studio, white ink, and one violet-to-pink accent. */
 internal object Look {
@@ -173,7 +175,7 @@ internal fun <T> Segmented(
                             enabled = enabled,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClickLabel = "$label 선택",
+                            onClickLabel = stringResource(R.string.cd_select_option, label),
                             role = Role.Tab,
                         ) {
                             if (!active) {
@@ -207,7 +209,7 @@ internal fun <T> PillRow(title: String, items: List<Pair<String, T>>, selected: 
                 Box(
                     Modifier.height(48.dp).clip(CircleShape).background(background)
                         .semantics { this.selected = active }
-                        .pressable(enabled = enabled, role = Role.RadioButton, onClickLabel = "$title $label 선택") {
+                        .pressable(enabled = enabled, role = Role.RadioButton, onClickLabel = stringResource(R.string.cd_select_titled_option, title, label)) {
                             if (!active) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelect(value)
