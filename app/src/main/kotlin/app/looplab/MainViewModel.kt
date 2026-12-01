@@ -65,7 +65,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var result by mutableStateOf<ConvertResult?>(null)
         private set
+    var convertError by mutableStateOf<String?>(null)
+        private set
+    var autoDecisionNote by mutableStateOf<String?>(null)
+        private set
     var message by mutableStateOf<String?>(null)
+    var canUndoClear by mutableStateOf(false)
+        private set
+
+    private data class BatchUndo(val batch: List<BatchItem>?, val input: MediaInfo?, val selectedId: Int, val result: ConvertResult?)
+    private var undoSnapshot: BatchUndo? = null
 
     /** Files picked together for one batch conversion; null when a single file is open. */
     var batch by mutableStateOf<List<BatchItem>?>(null)
@@ -89,18 +98,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun load(uri: Uri, pageLink: String? = null) {
         if (busy != null) return
-        busy = Busy("파일 확인 중", null, false)
+        busy = Busy("파일 확인 중", null, true)
         result = null
+        convertError = null
+        clearUndo()
         cancelRequested.set(false)
         val slot = "s${nextSlot++}"
+        val fileLabel = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         worker.execute {
+            if (cancelRequested.get()) {
+                main.post { busy = null }
+                return@execute
+            }
             converter.clearInputs()
             val outcome = runCatching { converter.probe(uri, slot) }.recoverCatching { error ->
+                if (cancelRequested.get()) throw Cancelled()
                 if (error !is StillImage || pageLink == null) throw error
                 val hint = if (error.width > 0) error.width to error.height else null
                 converter.probeLink(pageLink, hint, slot, ::reportFetch, cancelRequested::get)
             }
-            main.post { opened(outcome) }
+            if (cancelRequested.get()) {
+                main.post { busy = null }
+                return@execute
+            }
+            main.post { opened(outcome, fileLabel) }
         }
     }
 
@@ -147,7 +168,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         input = all[0].info
                         result = null
                         if (selectedId !in all.map { it.id }) selectedId = all[0].id
-                        if (!append || !wasOpen) options = defaultsFor(all[0].info, if (all[0].info.kind == Format.MP4) Format.GIF else Format.MP4)
+                        if (!append || !wasOpen) {
+                            val target = if (all[0].info.kind == Format.MP4) Format.GIF else Format.MP4
+                            options = defaultsFor(all[0].info, target)
+                            autoDecisionNote = autoReason(all[0].info, target)
+                        }
                         if (failed.isNotEmpty()) message = "${failed.size}개는 열 수 없어 뺐습니다: ${failed.first()}"
                     }
                 }
@@ -159,9 +184,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(id: Int) {
         val items = batch ?: return
         if (busy != null) return
+        undoSnapshot = BatchUndo(items, input, selectedId, result)
         val left = items.filter { it.id != id }
         when (left.size) {
-            0 -> reset()
+            0 -> {
+                batch = null
+                input = null
+                result = null
+            }
             1 -> {
                 batch = null
                 input = left[0].info
@@ -173,14 +203,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (selectedId == id) selectedId = left[0].id
             }
         }
+        canUndoClear = true
+        message = "항목을 지웠어요"
     }
 
     /** Closes everything that is open. */
     fun reset() {
         if (busy != null) return
+        val hadBatch = batch != null
+        if (hadBatch) {
+            undoSnapshot = BatchUndo(batch, input, selectedId, result)
+            canUndoClear = true
+            message = "모두 지웠어요"
+        }
         batch = null
         input = null
         result = null
+        convertError = null
+        autoDecisionNote = null
+    }
+
+    fun undoClear() {
+        val snap = undoSnapshot ?: return
+        batch = snap.batch
+        input = snap.input
+        selectedId = snap.selectedId
+        result = snap.result
+        clearUndo()
+        message = null
+    }
+
+    fun dismissNotice() {
+        message = null
+        clearUndo()
+    }
+
+    private fun clearUndo() {
+        undoSnapshot = null
+        canUndoClear = false
     }
 
     /** Converts every file of the batch with the same settings in parallel, saving each. */
@@ -349,23 +409,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         main.post { if (busy != null) busy = Busy("링크에서 가져오는 중", fraction, true) }
     }
 
-    private fun opened(outcome: Result<MediaInfo>) {
+    private fun opened(outcome: Result<MediaInfo>, fileLabel: String? = null) {
         busy = null
         outcome.onSuccess {
             batch = null
             input = it
-            options = defaultsFor(it, if (it.kind == Format.MP4) Format.GIF else Format.MP4)
-        }.onFailure { if (it !is Cancelled) message = it.message ?: "파일을 열 수 없습니다" }
+            convertError = null
+            val target = if (it.kind == Format.MP4) Format.GIF else Format.MP4
+            options = defaultsFor(it, target)
+            autoDecisionNote = autoReason(it, target)
+        }.onFailure {
+            if (it !is Cancelled) {
+                val base = it.message ?: "파일을 열 수 없습니다"
+                message = if (fileLabel != null) "$fileLabel: $base" else base
+            }
+        }
     }
 
     fun setTarget(target: Format) {
         val info = input ?: return
+        convertError = null
         options = defaultsFor(info, target).copy(startUs = options.startUs, endUs = options.endUs)
+        autoDecisionNote = if (info.kind == Format.MP4 && target != Format.MP4) {
+            "동영상을 ${target.label}로 바꿀 때 480px · 15fps로 자동 설정했어요"
+        } else {
+            null
+        }
     }
 
     fun update(change: (Options) -> Options) {
-        options = change(options)
+        val prev = options
+        val next = change(prev)
+        options = next
+        convertError = null
+        if (next.maxSide != prev.maxSide || next.fps != prev.fps) autoDecisionNote = null
     }
+
+    private fun autoReason(info: MediaInfo, target: Format): String =
+        if (info.kind == Format.MP4 && target != Format.MP4) {
+            "동영상이라 ${target.label}로 골랐어요 · 480px · 15fps로 줄였어요"
+        } else {
+            "${info.kind.label} 파일이라 ${target.label}로 골랐어요"
+        }
 
     /** Video shrinks to GIF-friendly settings by default; everything else keeps its own. */
     private fun defaultsFor(info: MediaInfo, target: Format): Options {
@@ -382,6 +467,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (busy != null) return
         val chosen = options
         cancelRequested.set(false)
+        convertError = null
+        clearUndo()
         busy = Busy("변환 중", 0f, true)
         val name = "Looplab_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         worker.execute {
@@ -398,10 +485,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 busy = null
                 outcome.onSuccess {
                     result = it
+                    convertError = null
                     savedTo = saved.getOrNull()
                     message = saved.fold({ folder -> "$folder 폴더에 저장했습니다" }, { e -> "저장하지 못했습니다: ${e.message}" })
                 }.onFailure {
-                    if (it !is Cancelled) message = it.message ?: "변환하지 못했습니다"
+                    if (it !is Cancelled) {
+                        result = null
+                        convertError = it.message ?: "알 수 없는 오류"
+                    }
                 }
             }
         }

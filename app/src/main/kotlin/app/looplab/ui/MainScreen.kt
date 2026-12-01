@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -379,6 +380,10 @@ private fun Editor(model: MainViewModel, input: MediaInfo, addFromGallery: () ->
         AnimatedVisibility(result != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             result?.let { ResultCard(it, input, model.savedTo, enabled, onSave = model::save) { model.shareIntent()?.let(context::startActivity) } }
         }
+        val convertError = model.convertError
+        AnimatedVisibility(convertError != null && result == null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            convertError?.let { FailureCard(it, enabled, onRetry = model::convert) }
+        }
 
         AddFiles("파일을 더 추가해 한꺼번에 변환", enabled, addFromGallery, addFromFiles)
 
@@ -387,16 +392,53 @@ private fun Editor(model: MainViewModel, input: MediaInfo, addFromGallery: () ->
     }
 }
 
-/** One row of labelled facts about the picture being shown. */
+/** One row of labelled facts about the picture being shown; switches to 2×2 at large font scales. */
 @Composable
 internal fun InfoStrip(facts: List<Pair<String, String>>) {
-    Row(Modifier.fillMaxWidth().glass(24.dp).padding(vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        facts.forEachIndexed { index, (label, value) ->
-            if (index > 0) Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.1f)))
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Caption(label)
-                Text(value, color = Look.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    if (largeFont) {
+        Column(
+            Modifier.fillMaxWidth().glass(24.dp).padding(horizontal = 18.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            facts.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { (label, value) ->
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Caption(label)
+                            Text(value, color = Look.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
             }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().glass(24.dp).padding(vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+            facts.forEachIndexed { index, (label, value) ->
+                if (index > 0) Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.1f)))
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Caption(label)
+                    Text(value, color = Look.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FailureCard(detail: String, enabled: Boolean, onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().glass(28.dp, strong = true).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("변환하지 못했어요", color = Look.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(detail, color = Look.Faint, fontSize = 12.sp)
+        Box(
+            Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(Look.Accent)
+                .pressable(enabled = enabled, onClickLabel = "변환 다시 시도", onClick = onRetry),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("다시 시도", color = Look.Base, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -457,6 +499,9 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
     GlassCard(Modifier.fillMaxWidth()) {
         Caption("변환할 형식")
         Segmented(Format.entries.map { it.label to it }, options.target, enabled, Modifier.fillMaxWidth(), onSelect = model::setTarget)
+        model.autoDecisionNote?.let { note ->
+            Text(note, color = Look.Dim, fontSize = 12.sp)
+        }
     }
 
     GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
@@ -570,7 +615,7 @@ private fun Notice(model: MainViewModel, modifier: Modifier) {
         if (text != null) {
             // Long advice stays up long enough to read.
             delay(max(3500L, text.length * 90L))
-            if (model.message == text) model.message = null
+            if (model.message == text) model.dismissNotice()
         }
     }
     AnimatedVisibility(
@@ -581,11 +626,23 @@ private fun Notice(model: MainViewModel, modifier: Modifier) {
     ) {
         var last by remember { mutableStateOf("") }
         if (text != null) last = text
-        Box(
+        Row(
             Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(Look.Ink)
-                .pressable(onClickLabel = "알림 닫기") { model.message = null }.padding(horizontal = 20.dp, vertical = 15.dp),
+                .pressable(onClickLabel = "알림 닫기", onClick = model::dismissNotice).padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(last, color = Look.Base, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+            Text(last, color = Look.Base, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            if (model.canUndoClear) {
+                Box(
+                    Modifier.height(48.dp).clip(CircleShape).background(Look.Base.copy(alpha = 0.12f))
+                        .pressable(onClickLabel = "지우기 되돌리기", onClick = model::undoClear)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("되돌리기", color = Look.Base, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
@@ -620,20 +677,24 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f).height(60.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val known = busy.progress
                         val fraction by animateFloatAsState(known ?: 1f, tween(160, easing = LinearEasing), label = "progress")
                         val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
                             0.3f, 0.75f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulseAlpha",
                         )
-                        Box(
-                            Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(fraction.coerceIn(0.02f, 1f))
-                                .background(Look.Accent, alpha = if (known == null) pulse else 1f),
-                        )
-                        Text(
-                            busy.label + (known?.let { "  ${(it * 100).toInt()}%" } ?: ""),
-                            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(busy.label, color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            if (known != null) {
+                                Text("${(known * 100).toInt()}%", color = Look.Dim, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f))) {
+                            Box(
+                                Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(fraction.coerceIn(0.02f, 1f))
+                                    .background(Look.Accent, alpha = if (known == null) pulse else 1f),
+                            )
+                        }
                     }
                     if (busy.cancellable) {
                         Box(Modifier.size(60.dp).glass(30.dp, strong = true).pressable(onClickLabel = "작업 취소", onClick = model::cancel), contentAlignment = Alignment.Center) {
