@@ -262,13 +262,19 @@ class Converter(private val context: Context) {
         val seconds = if (info.durationUs > 0) max(0.05, (endUs - startUs) / 1e6 / options.speed) else 0.0
         var attempts = 1
         var run: Run
+        var maxProgress = 0f
+        fun reportMonotonic(fraction: Float, attempt: Int) {
+            val next = max(maxProgress, fraction.coerceIn(0f, 1f))
+            maxProgress = next
+            progress(next, attempt)
+        }
 
         if (cancelled()) throw Cancelled()
         val egl = Egl()
         try {
             if (options.targetBytes <= 0 || seconds <= 0.0) {
                 if (cancelled()) throw Cancelled()
-                run = runOnce(egl, info, options, 1f, 0, startUs, endUs, out, { progress(it, 1) }, cancelled)
+                run = runOnce(egl, info, options, 1f, 0, startUs, endUs, out, { reportMonotonic(it, 1) }, cancelled)
             } else if (options.target == Format.MP4) {
                 // Video bitrate is predictable, so the limit is turned into a bitrate up front and
                 // only corrected if the encoder overshoots.
@@ -282,12 +288,16 @@ class Converter(private val context: Context) {
                 if (cancelled()) throw Cancelled()
                 while (true) {
                     if (cancelled()) throw Cancelled()
-                    run = runOnce(egl, info, options, scale, bitrate.toInt(), startUs, endUs, out, { progress(it, attempts) }, cancelled)
+                    val currentAttempt = attempts
+                    run = runOnce(egl, info, options, scale, bitrate.toInt(), startUs, endUs, out, {
+                        reportMonotonic((currentAttempt - 1 + it) / 6f, currentAttempt)
+                    }, cancelled)
                     if (run.bytes <= options.targetBytes) {
                         Log.d(
                             LOG_TAG,
                             "MP4 success: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=${bitrate.toInt()}",
                         )
+                        reportMonotonic(1f, attempts)
                         break
                     }
                     if (attempts >= 6) {
@@ -295,6 +305,7 @@ class Converter(private val context: Context) {
                             LOG_TAG,
                             "MP4 give-up: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=${bitrate.toInt()}",
                         )
+                        reportMonotonic(1f, attempts)
                         break
                     }
                     val ratio = options.targetBytes.toDouble() / run.bytes
@@ -313,19 +324,25 @@ class Converter(private val context: Context) {
                 if (seconds > 2.5) {
                     if (cancelled()) throw Cancelled()
                     val middle = startUs + ((endUs - startUs) / 2) - 500_000
-                    val sample = runOnce(egl, info, options, 1f, 0, middle, middle + 1_000_000, out, { progress(it * 0.1f, 1) }, cancelled)
+                    val sample = runOnce(egl, info, options, 1f, 0, middle, middle + 1_000_000, out, {
+                        reportMonotonic(it * 0.05f, 1)
+                    }, cancelled)
                     val estimate = sample.bytes * seconds
                     if (estimate > options.targetBytes) scale = (sqrt(options.targetBytes / estimate) * 0.97).toFloat()
                 }
                 if (cancelled()) throw Cancelled()
                 while (true) {
                     if (cancelled()) throw Cancelled()
-                    run = runOnce(egl, info, options, scale, 0, startUs, endUs, out, { progress(it, attempts) }, cancelled)
+                    val currentAttempt = attempts
+                    run = runOnce(egl, info, options, scale, 0, startUs, endUs, out, {
+                        reportMonotonic((currentAttempt - 1 + it) / 5f, currentAttempt)
+                    }, cancelled)
                     if (run.bytes <= options.targetBytes) {
                         Log.d(
                             LOG_TAG,
                             "${options.target.name} success: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=0",
                         )
+                        reportMonotonic(1f, attempts)
                         break
                     }
                     if (attempts >= 5 || min(run.width, run.height) <= 32) {
@@ -333,6 +350,7 @@ class Converter(private val context: Context) {
                             LOG_TAG,
                             "${options.target.name} give-up: attempt=$attempts bytes=${run.bytes} targetBytes=${options.targetBytes} scale=$scale bitrate=0",
                         )
+                        reportMonotonic(1f, attempts)
                         break
                     }
                     scale *= (sqrt(options.targetBytes.toDouble() / run.bytes) * 0.93).toFloat()

@@ -10,6 +10,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -65,7 +66,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var result by mutableStateOf<ConvertResult?>(null)
         private set
+    var convertError by mutableStateOf<String?>(null)
+        private set
+    var autoDecisionNote by mutableStateOf<String?>(null)
+        private set
     var message by mutableStateOf<String?>(null)
+    var canUndoClear by mutableStateOf(false)
+        private set
+
+    private data class BatchUndo(val batch: List<BatchItem>?, val input: MediaInfo?, val selectedId: Int, val result: ConvertResult?)
+    private var undoSnapshot: BatchUndo? = null
 
     /** Files picked together for one batch conversion; null when a single file is open. */
     var batch by mutableStateOf<List<BatchItem>?>(null)
@@ -83,24 +93,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val gifskiAvailable: Boolean = Native.hasGifski()
 
+    private fun str(@StringRes id: Int, vararg args: Any): String =
+        getApplication<Application>().getString(id, *args)
+
     /**
      * Opens a picked or shared file. When it turns out to be a still picture and the sender
      * also gave the page it came from, the animation is looked up on that page instead.
      */
     fun load(uri: Uri, pageLink: String? = null) {
         if (busy != null) return
-        busy = Busy("파일 확인 중", null, false)
+        busy = Busy(str(R.string.vm_checking_file), null, true)
         result = null
+        convertError = null
+        clearUndo()
         cancelRequested.set(false)
         val slot = "s${nextSlot++}"
+        val fileLabel = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         worker.execute {
+            if (cancelRequested.get()) {
+                main.post { busy = null }
+                return@execute
+            }
             converter.clearInputs()
             val outcome = runCatching { converter.probe(uri, slot) }.recoverCatching { error ->
+                if (cancelRequested.get()) throw Cancelled()
                 if (error !is StillImage || pageLink == null) throw error
                 val hint = if (error.width > 0) error.width to error.height else null
                 converter.probeLink(pageLink, hint, slot, ::reportFetch, cancelRequested::get)
             }
-            main.post { opened(outcome) }
+            if (cancelRequested.get()) {
+                main.post { busy = null }
+                return@execute
+            }
+            main.post { opened(outcome, fileLabel) }
         }
     }
 
@@ -121,7 +146,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             load(uris[0])
             return
         }
-        busy = Busy("파일 확인 중", 0f, true)
+        busy = Busy(str(R.string.vm_checking_file), 0f, true)
         cancelRequested.set(false)
         val slots = uris.map { nextSlot++ }
         worker.execute {
@@ -130,16 +155,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val failed = mutableListOf<String>()
             for ((index, uri) in uris.withIndex()) {
                 if (cancelRequested.get()) break
-                main.post { busy = Busy("파일 확인 중 ${index + 1}/${uris.size}", index.toFloat() / uris.size, true) }
+                main.post { busy = Busy(str(R.string.vm_checking_file_progress, index + 1, uris.size), index.toFloat() / uris.size, true) }
                 runCatching { converter.probe(uri, "s${slots[index]}") }
                     .onSuccess { added += BatchItem(slots[index], it) }
-                    .onFailure { failed += it.message ?: "열 수 없음" }
+                    .onFailure { failed += it.message ?: str(R.string.vm_cannot_open_short) }
             }
             main.post {
                 busy = null
                 val all = existing + added
                 when {
-                    all.isEmpty() -> message = failed.firstOrNull() ?: "파일을 열 수 없습니다"
+                    all.isEmpty() -> message = failed.firstOrNull() ?: str(R.string.vm_cannot_open)
                     all.size == 1 -> opened(Result.success(all[0].info))
                     else -> {
                         val wasOpen = input != null
@@ -147,8 +172,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         input = all[0].info
                         result = null
                         if (selectedId !in all.map { it.id }) selectedId = all[0].id
-                        if (!append || !wasOpen) options = defaultsFor(all[0].info, if (all[0].info.kind == Format.MP4) Format.GIF else Format.MP4)
-                        if (failed.isNotEmpty()) message = "${failed.size}개는 열 수 없어 뺐습니다: ${failed.first()}"
+                        if (!append || !wasOpen) {
+                            val target = if (all[0].info.kind == Format.MP4) Format.GIF else Format.MP4
+                            options = defaultsFor(all[0].info, target)
+                            autoDecisionNote = autoReason(all[0].info, target)
+                        }
+                        if (failed.isNotEmpty()) message = str(R.string.vm_skipped_unopenable, failed.size, failed.first())
                     }
                 }
             }
@@ -159,9 +188,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(id: Int) {
         val items = batch ?: return
         if (busy != null) return
+        undoSnapshot = BatchUndo(items, input, selectedId, result)
         val left = items.filter { it.id != id }
         when (left.size) {
-            0 -> reset()
+            0 -> {
+                batch = null
+                input = null
+                result = null
+            }
             1 -> {
                 batch = null
                 input = left[0].info
@@ -173,14 +207,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (selectedId == id) selectedId = left[0].id
             }
         }
+        canUndoClear = true
+        message = str(R.string.vm_removed_item)
     }
 
     /** Closes everything that is open. */
     fun reset() {
         if (busy != null) return
+        val hadBatch = batch != null
+        if (hadBatch) {
+            undoSnapshot = BatchUndo(batch, input, selectedId, result)
+            canUndoClear = true
+            message = str(R.string.vm_cleared_all)
+        }
         batch = null
         input = null
         result = null
+        convertError = null
+        autoDecisionNote = null
+    }
+
+    fun undoClear() {
+        val snap = undoSnapshot ?: return
+        batch = snap.batch
+        input = snap.input
+        selectedId = snap.selectedId
+        result = snap.result
+        clearUndo()
+        message = null
+    }
+
+    fun dismissNotice() {
+        message = null
+        clearUndo()
+    }
+
+    private fun clearUndo() {
+        undoSnapshot = null
+        canUndoClear = false
     }
 
     /** Converts every file of the batch with the same settings in parallel, saving each. */
@@ -193,13 +257,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         batch = items.map { it.copy(state = ItemState.Waiting) }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val total = items.size
-        busy = Busy("1/$total 변환 중", 0f, true)
+        busy = Busy(str(R.string.vm_batch_done_only, 0, total), 0f, true)
         worker.execute {
             converter.clearOutputs()
             val done = AtomicInteger(0)
             val failures = AtomicInteger(0)
             val cancelledCount = AtomicInteger(0)
             val completed = AtomicInteger(0)
+            val activeCount = AtomicInteger(0)
             val progressLock = Any()
             val fractions = FloatArray(total)
             var lastBusyPostNs = 0L
@@ -213,8 +278,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     lastBusyPostNs = now
                     var sum = 0f
                     for (f in fractions) sum += f
-                    val current = min(completed.get() + 1, total)
-                    label = "$current/$total 변환 중"
+                    val doneNow = completed.get()
+                    val runningNow = activeCount.get()
+                    label = if (runningNow > 0) {
+                        str(R.string.vm_batch_progress, doneNow, total, runningNow)
+                    } else {
+                        str(R.string.vm_batch_done_only, doneNow, total)
+                    }
                     progress = (sum / total).coerceIn(0f, 1f)
                 }
                 main.post { if (busy != null) busy = Busy(label, progress, true) }
@@ -229,44 +299,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             cancelledCount.incrementAndGet()
                             return@submit
                         }
-                        setState(item.id, ItemState.Running(0f))
-                        postBusy(force = true)
-                        var lastItemPostNs = 0L
-                        val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
-                        val outcome = runCatching {
-                            converter.convert(item.info, chosen, name, { fraction, _ ->
-                                val clamped = fraction.coerceIn(0f, 1f)
-                                val now = System.nanoTime()
-                                if (now - lastItemPostNs >= 100_000_000L) {
-                                    lastItemPostNs = now
-                                    setState(item.id, ItemState.Running(clamped))
-                                }
-                                synchronized(progressLock) { fractions[index] = clamped }
-                                postBusy(force = false)
-                            }, cancelRequested::get)
-                        }
-                        val error = outcome.exceptionOrNull()
-                        if (error is Cancelled) {
-                            setState(item.id, ItemState.Waiting)
-                            cancelledCount.incrementAndGet()
+                        activeCount.incrementAndGet()
+                        try {
+                            setState(item.id, ItemState.Running(0f))
                             postBusy(force = true)
-                            return@submit
-                        }
-                        if (error != null) {
-                            failures.incrementAndGet()
+                            var lastItemPostNs = 0L
+                            val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
+                            val outcome = runCatching {
+                                converter.convert(item.info, chosen, name, { fraction, _ ->
+                                    val clamped = fraction.coerceIn(0f, 1f)
+                                    val now = System.nanoTime()
+                                    if (now - lastItemPostNs >= 100_000_000L) {
+                                        lastItemPostNs = now
+                                        setState(item.id, ItemState.Running(clamped))
+                                    }
+                                    synchronized(progressLock) { fractions[index] = clamped }
+                                    postBusy(force = false)
+                                }, cancelRequested::get)
+                            }
+                            val error = outcome.exceptionOrNull()
+                            if (error is Cancelled) {
+                                setState(item.id, ItemState.Waiting)
+                                cancelledCount.incrementAndGet()
+                                return@submit
+                            }
+                            if (error != null) {
+                                failures.incrementAndGet()
+                                synchronized(progressLock) { fractions[index] = 1f }
+                                completed.incrementAndGet()
+                                setState(item.id, ItemState.Failed(error.message ?: str(R.string.vm_convert_failed)))
+                                return@submit
+                            }
+                            val converted = outcome.getOrThrow()
+                            val saved = runCatching { synchronized(saveLock) { saveToGallery(converted) } }.getOrNull()
+                            if (saved == null) failures.incrementAndGet() else done.incrementAndGet()
                             synchronized(progressLock) { fractions[index] = 1f }
                             completed.incrementAndGet()
-                            setState(item.id, ItemState.Failed(error.message ?: "변환하지 못했습니다"))
+                            setState(item.id, ItemState.Done(converted, saved))
+                        } finally {
+                            activeCount.decrementAndGet()
                             postBusy(force = true)
-                            return@submit
                         }
-                        val converted = outcome.getOrThrow()
-                        val saved = runCatching { synchronized(saveLock) { saveToGallery(converted) } }.getOrNull()
-                        if (saved == null) failures.incrementAndGet() else done.incrementAndGet()
-                        synchronized(progressLock) { fractions[index] = 1f }
-                        completed.incrementAndGet()
-                        setState(item.id, ItemState.Done(converted, saved))
-                        postBusy(force = true)
                     }
                 }
                 for (future in futures) {
@@ -281,9 +354,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             main.post {
                 busy = null
                 message = buildString {
-                    append("${total}개 중 ${savedCount}개를 저장했습니다")
-                    if (failedCount > 0) append(" · ${failedCount}개 실패")
-                    if (abortedCount > 0) append(" · ${abortedCount}개는 취소됨")
+                    append(str(R.string.vm_batch_saved_summary, total, savedCount))
+                    if (failedCount > 0) append(str(R.string.vm_batch_failed_suffix, failedCount))
+                    if (abortedCount > 0) append(str(R.string.vm_batch_cancelled_suffix, abortedCount))
                 }
             }
         }
@@ -312,7 +385,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens the animation or video behind a link, which may be a file or a web page. */
     fun loadLink(link: String) {
         if (busy != null) return
-        busy = Busy("링크에서 가져오는 중", null, true)
+        busy = Busy(str(R.string.vm_fetching_link), null, true)
         result = null
         cancelRequested.set(false)
         val slot = "s${nextSlot++}"
@@ -336,31 +409,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when {
             image != null -> load(image, link)
             link != null -> loadLink(link)
-            else -> message = "클립보드에 링크나 이미지가 없습니다"
+            else -> message = str(R.string.vm_clipboard_empty)
         }
     }
 
     private fun reportFetch(fraction: Float?) {
-        main.post { if (busy != null) busy = Busy("링크에서 가져오는 중", fraction, true) }
+        main.post { if (busy != null) busy = Busy(str(R.string.vm_fetching_link), fraction, true) }
     }
 
-    private fun opened(outcome: Result<MediaInfo>) {
+    private fun opened(outcome: Result<MediaInfo>, fileLabel: String? = null) {
         busy = null
         outcome.onSuccess {
             batch = null
             input = it
-            options = defaultsFor(it, if (it.kind == Format.MP4) Format.GIF else Format.MP4)
-        }.onFailure { if (it !is Cancelled) message = it.message ?: "파일을 열 수 없습니다" }
+            convertError = null
+            val target = if (it.kind == Format.MP4) Format.GIF else Format.MP4
+            options = defaultsFor(it, target)
+            autoDecisionNote = autoReason(it, target)
+        }.onFailure {
+            if (it !is Cancelled) {
+                val base = it.message ?: str(R.string.vm_cannot_open)
+                message = if (fileLabel != null) "$fileLabel: $base" else base
+            }
+        }
     }
 
     fun setTarget(target: Format) {
         val info = input ?: return
+        convertError = null
         options = defaultsFor(info, target).copy(startUs = options.startUs, endUs = options.endUs)
+        autoDecisionNote = if (info.kind == Format.MP4 && target != Format.MP4) {
+            str(R.string.vm_auto_reason_target_video, target.label)
+        } else {
+            null
+        }
     }
 
     fun update(change: (Options) -> Options) {
-        options = change(options)
+        val prev = options
+        val next = change(prev)
+        options = next
+        convertError = null
+        if (next.maxSide != prev.maxSide || next.fps != prev.fps) autoDecisionNote = null
     }
+
+    private fun autoReason(info: MediaInfo, target: Format): String =
+        if (info.kind == Format.MP4 && target != Format.MP4) {
+            str(R.string.vm_auto_reason_video, target.label)
+        } else {
+            str(R.string.vm_auto_reason_other, info.kind.label, target.label)
+        }
 
     /** Video shrinks to GIF-friendly settings by default; everything else keeps its own. */
     private fun defaultsFor(info: MediaInfo, target: Format): Options {
@@ -377,13 +475,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (busy != null) return
         val chosen = options
         cancelRequested.set(false)
-        busy = Busy("변환 중", 0f, true)
+        convertError = null
+        clearUndo()
+        busy = Busy(str(R.string.vm_converting), 0f, true)
         val name = "Looplab_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         worker.execute {
             converter.clearOutputs()
             val outcome = runCatching {
                 converter.convert(info, chosen, name, { fraction, attempt ->
-                    val label = if (attempt > 1) "용량 맞추는 중 (${attempt}번째 시도)" else "변환 중"
+                    val label = if (attempt > 1) str(R.string.vm_fitting_size, attempt) else str(R.string.vm_converting)
                     main.post { if (busy != null) busy = Busy(label, fraction, true) }
                 }, cancelRequested::get)
             }
@@ -393,10 +493,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 busy = null
                 outcome.onSuccess {
                     result = it
+                    convertError = null
                     savedTo = saved.getOrNull()
-                    message = saved.fold({ folder -> "$folder 폴더에 저장했습니다" }, { e -> "저장하지 못했습니다: ${e.message}" })
+                    message = saved.fold({ folder -> str(R.string.vm_saved_folder, folder) }, { e -> str(R.string.vm_save_failed, e.message ?: "") })
                 }.onFailure {
-                    if (it !is Cancelled) message = it.message ?: "변환하지 못했습니다"
+                    if (it !is Cancelled) {
+                        result = null
+                        convertError = it.message ?: str(R.string.vm_unknown_error)
+                    }
                 }
             }
         }
@@ -408,13 +512,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun save() {
         val done = result ?: return
         if (busy != null) return
-        busy = Busy("저장 중", null, false)
+        busy = Busy(str(R.string.vm_saving), null, false)
         worker.execute {
             val outcome = runCatching { saveToGallery(done) }
             main.post {
                 busy = null
                 savedTo = outcome.getOrNull()
-                message = outcome.fold({ "$it 폴더에 저장했습니다" }, { "저장하지 못했습니다: ${it.message}" })
+                message = outcome.fold({ str(R.string.vm_saved_folder, it) }, { str(R.string.vm_save_failed, it.message ?: "") })
             }
         }
     }
@@ -435,7 +539,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val resolver = app.contentResolver
-        val uri = resolver.insert(collection, values) ?: error("저장 위치를 만들 수 없습니다")
+        val uri = resolver.insert(collection, values) ?: error(str(R.string.vm_save_location_error))
         try {
             resolver.openOutputStream(uri)!!.use { out -> done.file.inputStream().use { it.copyTo(out) } }
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
