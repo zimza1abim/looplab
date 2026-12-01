@@ -32,7 +32,12 @@ import kotlin.math.max
 data class PreviewItem(val uri: Uri, val video: Boolean, val width: Int, val height: Int)
 
 @Composable
-fun MediaPreview(item: PreviewItem, modifier: Modifier = Modifier) {
+fun MediaPreview(
+    item: PreviewItem,
+    modifier: Modifier = Modifier,
+    muted: Boolean = true,
+    onAnimatedDetected: (Boolean) -> Unit = {},
+) {
     val ratio = item.width.toFloat() / max(1, item.height)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val fitted = if (ratio > maxWidth / maxHeight) {
@@ -40,16 +45,21 @@ fun MediaPreview(item: PreviewItem, modifier: Modifier = Modifier) {
         } else {
             Modifier.fillMaxHeight().aspectRatio(ratio)
         }
-        if (item.video) VideoPreview(item.uri, fitted) else ImagePreview(item.uri, fitted)
+        if (item.video) {
+            LaunchedEffect(item.uri) { onAnimatedDetected(false) }
+            VideoPreview(item.uri, muted, fitted)
+        } else {
+            ImagePreview(item.uri, onAnimatedDetected, fitted)
+        }
     }
 }
 
 @Composable
-private fun ImagePreview(uri: Uri, modifier: Modifier) {
+private fun ImagePreview(uri: Uri, onAnimatedDetected: (Boolean) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     var drawable by remember(uri) { mutableStateOf<Drawable?>(null) }
     LaunchedEffect(uri) {
-        drawable = withContext(Dispatchers.IO) {
+        val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 ImageDecoder.decodeDrawable(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
                     // Previews never need more than about a thousand pixels a side.
@@ -58,6 +68,8 @@ private fun ImagePreview(uri: Uri, modifier: Modifier) {
                 }
             }.getOrNull()
         }
+        drawable = decoded
+        onAnimatedDetected(decoded is AnimatedImageDrawable)
     }
     AndroidView(
         factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
@@ -74,10 +86,16 @@ private fun ImagePreview(uri: Uri, modifier: Modifier) {
     )
 }
 
-/** Loops a muted video on a TextureView, which, unlike VideoView, respects rounded corners. */
+/** Loops a video on a TextureView, which, unlike VideoView, respects rounded corners. */
 private class LoopPlayer(private val context: Context) {
     var uri: Uri? = null
     var surface: Surface? = null
+    var muted: Boolean = true
+        set(value) {
+            field = value
+            val vol = if (value) 0f else 1f
+            runCatching { player?.setVolume(vol, vol) }
+        }
     private var player: MediaPlayer? = null
 
     fun restart() {
@@ -89,7 +107,8 @@ private class LoopPlayer(private val context: Context) {
                 setDataSource(context, source)
                 setSurface(target)
                 isLooping = true
-                setVolume(0f, 0f)
+                val vol = if (muted) 0f else 1f
+                setVolume(vol, vol)
                 setOnPreparedListener { it.start() }
                 setOnErrorListener { _, _, _ -> true }
                 prepareAsync()
@@ -104,10 +123,11 @@ private class LoopPlayer(private val context: Context) {
 }
 
 @Composable
-private fun VideoPreview(uri: Uri, modifier: Modifier) {
+private fun VideoPreview(uri: Uri, muted: Boolean, modifier: Modifier) {
     AndroidView(
         factory = { context ->
             val loop = LoopPlayer(context)
+            loop.muted = muted
             TextureView(context).apply {
                 tag = loop
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -130,6 +150,9 @@ private fun VideoPreview(uri: Uri, modifier: Modifier) {
         },
         update = { view ->
             val loop = view.tag as LoopPlayer
+            if (loop.muted != muted) {
+                loop.muted = muted
+            }
             if (loop.uri != uri) {
                 loop.uri = uri
                 loop.restart()

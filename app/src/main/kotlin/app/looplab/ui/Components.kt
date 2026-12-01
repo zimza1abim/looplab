@@ -65,6 +65,36 @@ internal object Look {
 
     /** Lit top edge fading to nothing, like light catching a pane of glass. */
     val Edge = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.03f)))
+
+    // Typography 6-step scale
+    val TypeCaption = 12.sp
+    val TypeBody = 14.sp
+    val TypeEmphasis = 16.sp
+    val TypeCta = 17.sp
+    val TypeEmptyTitle = 26.sp
+    val TypeMetric = 30.sp
+
+    // Spacing scale: 4 / 8 / 12 / 18 / 24 / 32dp
+    val SpaceXs = 4.dp
+    val SpaceSm = 8.dp
+    val SpaceMd = 12.dp
+    val SpaceLg = 18.dp
+    val SpaceXl = 24.dp
+    val Space2xl = 32.dp
+
+    // Radius 3-step scale
+    val RadiusCard = 34.dp
+    val RadiusControl = 24.dp
+    val RadiusPill = 999.dp
+
+    // Motion 4-step scale (ms)
+    const val MotionEnter = 180
+    const val MotionPress = 120
+    const val MotionCrossfade = 900
+    const val MotionLoop = 8000
+
+    // Depth
+    val ElevationCard = 36.dp
 }
 
 /** Shrinks slightly while pressed, and runs [onClick] on release. */
@@ -103,17 +133,17 @@ internal fun Modifier.glass(corner: Dp, strong: Boolean = false): Modifier =
 
 /** Frosted panel that groups related settings. */
 @Composable
-internal fun GlassCard(modifier: Modifier = Modifier, corner: Dp = 28.dp, content: @Composable ColumnScope.() -> Unit) {
+internal fun GlassCard(modifier: Modifier = Modifier, corner: Dp = Look.RadiusCard, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.glass(corner).padding(horizontal = 18.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp), content = content,
+        modifier.glass(corner).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceLg),
+        verticalArrangement = Arrangement.spacedBy(Look.SpaceLg), content = content,
     )
 }
 
 /** Small spaced-out caption that names a group or a setting. */
 @Composable
 internal fun Caption(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier, color = Look.Dim, fontSize = 12.sp, letterSpacing = 0.6.sp, fontWeight = FontWeight.Medium)
+    Text(text, modifier = modifier, color = Look.Dim, fontSize = Look.TypeCaption, letterSpacing = 0.6.sp, fontWeight = FontWeight.Normal)
 }
 
 /** A row of equal segments with a white thumb that springs to the selected one. */
@@ -153,7 +183,7 @@ internal fun <T> Segmented(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = color, fontSize = 15.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    Text(label, color = color, fontSize = Look.TypeBody, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
@@ -164,12 +194,12 @@ internal fun <T> Segmented(
 @Composable
 internal fun <T> PillRow(title: String, items: List<Pair<String, T>>, selected: T, enabled: Boolean, onSelect: (T) -> Unit) {
     val haptics = LocalHapticFeedback.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Look.SpaceMd)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Caption(title, Modifier.weight(1f))
-            Text(items.firstOrNull { it.second == selected }?.first ?: "", color = Look.Pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(items.firstOrNull { it.second == selected }?.first ?: "", color = Look.Pink, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
             for ((label, value) in items) {
                 val active = value == selected
                 val background by animateColorAsState(if (active) Look.Ink else Color.White.copy(alpha = 0.08f), label = "pill")
@@ -182,10 +212,10 @@ internal fun <T> PillRow(title: String, items: List<Pair<String, T>>, selected: 
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelect(value)
                             }
-                        }.padding(horizontal = 17.dp),
+                        }.padding(horizontal = Look.SpaceLg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, color = foreground, fontSize = 14.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                    Text(label, color = foreground, fontSize = Look.TypeBody, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }

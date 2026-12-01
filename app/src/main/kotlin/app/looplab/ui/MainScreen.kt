@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +90,7 @@ import app.looplab.BatchItem
 import app.looplab.Busy
 import app.looplab.ItemState
 import app.looplab.MainViewModel
+import app.looplab.R
 import app.looplab.codec.ConvertResult
 import app.looplab.codec.Converter
 import app.looplab.codec.Format
@@ -172,9 +174,9 @@ fun MainScreen(model: MainViewModel) {
 @Composable
 private fun Backdrop(ambient: List<Int>) {
     val picked = if (ambient.size == 3) ambient.map { Color(it) } else listOf(Look.Violet, Look.Pink, Color(0xFF3DC8F5))
-    val top by animateColorAsState(picked[0], tween(900), label = "top")
-    val middle by animateColorAsState(picked[1], tween(900), label = "middle")
-    val bottom by animateColorAsState(picked[2], tween(900), label = "bottom")
+    val top by animateColorAsState(picked[0], tween(Look.MotionCrossfade), label = "top")
+    val middle by animateColorAsState(picked[1], tween(Look.MotionCrossfade), label = "middle")
+    val bottom by animateColorAsState(picked[2], tween(Look.MotionCrossfade), label = "bottom")
     val drift by rememberInfiniteTransition(label = "drift").animateFloat(
         0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "driftValue",
     )
@@ -191,19 +193,19 @@ private fun Backdrop(ambient: List<Int>) {
 
 @Composable
 private fun Header(hasInput: Boolean, enabled: Boolean, pickFromGallery: () -> Unit, pickFromFiles: () -> Unit, paste: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = 20.dp, top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = Look.SpaceXl, end = Look.SpaceLg, top = Look.SpaceLg, bottom = Look.SpaceMd), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
-                "Looplab",
-                style = TextStyle(brush = Brush.linearGradient(listOf(Look.Ink, Color(0xFFCFC6FF))), fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+                stringResource(R.string.app_name),
+                style = TextStyle(brush = Brush.linearGradient(listOf(Look.Ink, Color(0xFFCFC6FF))), fontSize = Look.TypeMetric, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
             )
-            Text("GIF · WebP · MP4", color = Look.Dim, fontSize = 13.sp, letterSpacing = 1.2.sp)
+            Text(stringResource(R.string.header_formats), color = Look.Dim, fontSize = Look.TypeCaption, letterSpacing = 1.2.sp)
         }
         if (hasInput) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeaderButton("갤러리", enabled, pickFromGallery)
-                HeaderButton("파일", enabled, pickFromFiles)
-                HeaderButton("붙여넣기", enabled, paste)
+            Row(horizontalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
+                HeaderButton(stringResource(R.string.action_gallery), enabled, pickFromGallery)
+                HeaderButton(stringResource(R.string.action_files), enabled, pickFromFiles)
+                HeaderButton(stringResource(R.string.action_paste), enabled, paste)
             }
         }
     }
@@ -211,8 +213,8 @@ private fun Header(hasInput: Boolean, enabled: Boolean, pickFromGallery: () -> U
 
 @Composable
 private fun HeaderButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.glass(20.dp, strong = true).pressable(enabled = enabled, onClickLabel = "$label 열기", onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp)) {
-        Text(label, color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = "$label 열기", onClick = onClick).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceSm)) {
+        Text(label, color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Normal)
     }
 }
 
@@ -226,32 +228,37 @@ private fun EmptyState(
     modifier: Modifier,
 ) {
     val loading = busy != null
-    Column(modifier.padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(modifier.padding(horizontal = Look.SpaceLg), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(
-            Modifier.size(148.dp).shadow(48.dp, CircleShape, ambientColor = Look.Violet, spotColor = Look.Pink).glass(74.dp, strong = true),
+            Modifier.size(148.dp).shadow(Look.ElevationCard, CircleShape, ambientColor = Look.Violet, spotColor = Look.Pink).glass(Look.RadiusPill, strong = true),
             contentAlignment = Alignment.Center,
         ) {
             LoopGlyph(fast = loading, modifier = Modifier.size(78.dp))
         }
-        Spacer(Modifier.height(34.dp))
+        Spacer(Modifier.height(Look.Space2xl))
         Text(
-            if (busy != null) busy.label + (busy.progress?.let { "  ${(it * 100).toInt()}%" } ?: "") else "움짤을 원하는 형식으로",
-            color = Look.Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, textAlign = TextAlign.Center,
+            if (busy != null) busy.label + (busy.progress?.let { "  ${(it * 100).toInt()}%" } ?: "") else stringResource(R.string.empty_title),
+            color = Look.Ink, fontSize = Look.TypeEmptyTitle, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(Look.SpaceSm))
         Text(
-            "변환은 전부 이 기기 안에서 이루어지고\n파일은 어디에도 전송되지 않습니다",
-            textAlign = TextAlign.Center, color = Look.Dim, fontSize = 15.sp, lineHeight = 22.sp,
+            stringResource(R.string.empty_privacy),
+            textAlign = TextAlign.Center, color = Look.Dim, fontSize = Look.TypeBody, lineHeight = 20.sp,
         )
-        Spacer(Modifier.height(38.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PickTile("갤러리", "사진 · 동영상", !loading, pickFromGallery, Modifier.weight(1f)) {
+        Spacer(Modifier.height(Look.SpaceXs))
+        Text(
+            stringResource(R.string.empty_auto_save),
+            textAlign = TextAlign.Center, color = Look.Dim, fontSize = Look.TypeCaption,
+        )
+        Spacer(Modifier.height(Look.Space2xl))
+        Row(horizontalArrangement = Arrangement.spacedBy(Look.SpaceMd)) {
+            PickTile(stringResource(R.string.action_gallery), stringResource(R.string.tile_gallery_caption), !loading, pickFromGallery, Modifier.weight(1f)) {
                 // Two stacked photos.
                 val radius = CornerRadius(size.width * 0.16f)
                 drawRoundRect(Look.Pink.copy(alpha = 0.55f), Offset(size.width * 0.28f, 0f), Size(size.width * 0.72f, size.height * 0.72f), radius)
                 drawRoundRect(Look.Accent, Offset(0f, size.height * 0.28f), Size(size.width * 0.72f, size.height * 0.72f), radius)
             }
-            PickTile("파일", "다운로드한 파일", !loading, pickFromFiles, Modifier.weight(1f)) {
+            PickTile(stringResource(R.string.action_files), stringResource(R.string.tile_files_caption), !loading, pickFromFiles, Modifier.weight(1f)) {
                 // A folder with its tab.
                 val path = Path().apply {
                     moveTo(0f, size.height * 0.18f)
@@ -265,46 +272,58 @@ private fun EmptyState(
                 drawPath(path, Look.Accent)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        // A copied link or image: the quickest way in from a browser.
-        Box(
-            Modifier.fillMaxWidth().glass(30.dp)
-                .pressable(
-                    enabled = busy == null || busy.cancellable,
-                    onClickLabel = if (busy?.cancellable == true) "취소" else "클립보드에서 붙여넣기",
-                ) { if (busy == null) paste() else cancel() }
-                .padding(vertical = 18.dp),
-            contentAlignment = Alignment.Center,
+        Spacer(Modifier.height(Look.SpaceMd))
+        // A copied link or image: label stays fixed while loading; cancel sits as a separate 48dp button.
+        Row(
+            Modifier.fillMaxWidth().glass(Look.RadiusControl)
+                .pressable(enabled = !loading, onClickLabel = stringResource(R.string.action_paste_clipboard), onClick = paste)
+                .padding(horizontal = Look.SpaceLg, vertical = Look.SpaceMd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
             Text(
-                if (busy?.cancellable == true) "취소" else "클립보드에서 붙여넣기",
-                color = Look.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                stringResource(R.string.action_paste_clipboard),
+                color = if (loading) Look.Dim else Look.Ink, fontSize = Look.TypeEmphasis, fontWeight = FontWeight.SemiBold,
+                modifier = if (busy?.cancellable == true) Modifier.weight(1f) else Modifier,
             )
+            if (busy?.cancellable == true) {
+                Spacer(Modifier.width(Look.SpaceSm))
+                Box(
+                    Modifier.height(48.dp).glass(Look.RadiusPill, strong = true)
+                        .pressable(onClickLabel = stringResource(R.string.cd_cancel_work), onClick = cancel)
+                        .padding(horizontal = Look.SpaceLg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(stringResource(R.string.action_cancel), color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
-        Spacer(Modifier.height(44.dp))
+        Spacer(Modifier.height(Look.Space2xl))
     }
 }
 
 @Composable
 private fun PickTile(title: String, caption: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, glyph: DrawScope.() -> Unit) {
     Column(
-        modifier.glass(30.dp).pressable(enabled = enabled, onClickLabel = "$title 열기", onClick = onClick).padding(vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier.glass(Look.RadiusCard).pressable(enabled = enabled, onClickLabel = "$title 열기", onClick = onClick).padding(vertical = Look.SpaceXl),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Look.SpaceXs),
     ) {
         Canvas(Modifier.size(34.dp).clearAndSetSemantics { }) { glyph() }
-        Spacer(Modifier.height(12.dp))
-        Text(title, color = Look.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(caption, color = Look.Dim, fontSize = 13.sp)
+        Spacer(Modifier.height(Look.SpaceMd))
+        Text(title, color = Look.Ink, fontSize = Look.TypeCta, fontWeight = FontWeight.Bold)
+        Text(caption, color = Look.Dim, fontSize = Look.TypeBody)
     }
 }
 
 /** The app's mark: a loop arrow around a play triangle, always turning, faster while loading. */
 @Composable
 private fun LoopGlyph(fast: Boolean, modifier: Modifier = Modifier) {
+    val loadingDesc = stringResource(R.string.cd_loading)
+    val logoDesc = stringResource(R.string.cd_logo)
     val turn by rememberInfiniteTransition(label = "loop").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(if (fast) 1100 else 8000, easing = LinearEasing), RepeatMode.Restart), label = "turn",
+        0f, 360f, infiniteRepeatable(tween(if (fast) Look.MotionCrossfade else Look.MotionLoop, easing = LinearEasing), RepeatMode.Restart), label = "turn",
     )
-    Canvas(modifier.semantics { contentDescription = if (fast) "불러오는 중" else "Looplab 로고" }) {
+    Canvas(modifier.semantics { contentDescription = if (fast) loadingDesc else logoDesc }) {
         val stroke = size.minDimension * 0.12f
         rotate(turn) {
             drawArc(Look.Accent, -90f, 270f, false, Offset(stroke / 2, stroke / 2), Size(size.width - stroke, size.height - stroke), style = Stroke(stroke, cap = StrokeCap.Round))
@@ -329,11 +348,14 @@ private fun Editor(model: MainViewModel, input: MediaInfo, addFromGallery: () ->
     val result = model.result
     val enabled = model.busy == null
     var showOriginal by remember(result) { mutableStateOf(false) }
+    var previewMuted by remember(input.uri, result) { mutableStateOf(true) }
+    var previewAnimated by remember(input.uri, result, showOriginal) { mutableStateOf(false) }
     val glow = input.ambient.firstOrNull()?.let { Color(it) } ?: Look.Violet
+    val canHearAudio = input.hasAudio && model.options.keepAudio && model.options.speed == 1f
 
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Look.SpaceLg),
+        verticalArrangement = Arrangement.spacedBy(Look.SpaceLg),
     ) {
         val showingResult = result != null && !showOriginal
         val shown = if (showingResult) {
@@ -341,38 +363,66 @@ private fun Editor(model: MainViewModel, input: MediaInfo, addFromGallery: () ->
         } else {
             PreviewItem(input.uri, input.kind == Format.MP4, input.width, input.height)
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(Look.SpaceXs))
         Box(
             Modifier.fillMaxWidth().height(320.dp)
-                .shadow(36.dp, RoundedCornerShape(34.dp), ambientColor = glow, spotColor = glow)
-                .clip(RoundedCornerShape(34.dp)).background(Color.Black)
-                .border(BorderStroke(1.dp, Look.Edge), RoundedCornerShape(34.dp)),
+                .shadow(Look.ElevationCard, RoundedCornerShape(Look.RadiusCard), ambientColor = glow, spotColor = glow)
+                .clip(RoundedCornerShape(Look.RadiusCard)).background(Color.Black)
+                .border(BorderStroke(1.dp, Look.Edge), RoundedCornerShape(Look.RadiusCard)),
         ) {
-            MediaPreview(shown, Modifier.fillMaxSize())
+            MediaPreview(
+                shown,
+                Modifier.fillMaxSize(),
+                muted = if (canHearAudio && shown.video) previewMuted else true,
+                onAnimatedDetected = { previewAnimated = it },
+            )
+            if (previewAnimated && !shown.video) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(Look.SpaceMd)
+                        .clip(CircleShape).background(Look.Base.copy(alpha = 0.72f))
+                        .padding(horizontal = Look.SpaceMd, vertical = Look.SpaceXs),
+                ) {
+                    Text(stringResource(R.string.badge_animated), color = Look.Ink, fontSize = Look.TypeCaption, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (shown.video && canHearAudio) {
+                val muteDesc = stringResource(if (previewMuted) R.string.preview_unmute else R.string.preview_mute)
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(Look.SpaceSm).size(48.dp)
+                        .clip(CircleShape).background(Look.Base.copy(alpha = 0.72f))
+                        .pressable(contentDescription = muteDesc, onClickLabel = muteDesc) { previewMuted = !previewMuted },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (previewMuted) "🔇" else "🔊", color = Look.Ink, fontSize = Look.TypeEmphasis)
+                }
+            }
         }
 
         // Facts sit under the picture, never on it.
         if (result != null) {
-            Segmented(listOf("결과" to false, "원본" to true), showOriginal, enabled = true, modifier = Modifier.fillMaxWidth(), height = 48.dp) {
+            Segmented(
+                listOf(stringResource(R.string.segment_result) to false, stringResource(R.string.segment_original) to true),
+                showOriginal, enabled = true, modifier = Modifier.fillMaxWidth(), height = 48.dp,
+            ) {
                 showOriginal = it
             }
         }
         if (showingResult) {
             InfoStrip(
                 listOf(
-                    "형식" to result!!.format.label,
-                    "크기" to "${result.width}×${result.height}",
-                    "길이" to if (result.durationUs > 0) secondsLabel(result.durationUs) else "–",
-                    "용량" to bytesLabel(result.bytes),
+                    stringResource(R.string.fact_format) to result!!.format.label,
+                    stringResource(R.string.fact_size) to "${result.width}×${result.height}",
+                    stringResource(R.string.fact_duration) to if (result.durationUs > 0) secondsLabel(result.durationUs) else "–",
+                    stringResource(R.string.fact_bytes) to bytesLabel(result.bytes),
                 ),
             )
         } else {
             InfoStrip(
                 listOf(
-                    "형식" to if (input.kind == Format.MP4) "동영상" else input.kind.label,
-                    "크기" to "${input.width}×${input.height}",
-                    "길이" to if (input.durationUs > 0) secondsLabel(input.durationUs) else "–",
-                    "용량" to if (input.sizeBytes > 0) bytesLabel(input.sizeBytes) else "–",
+                    stringResource(R.string.fact_format) to if (input.kind == Format.MP4) stringResource(R.string.kind_video) else input.kind.label,
+                    stringResource(R.string.fact_size) to "${input.width}×${input.height}",
+                    stringResource(R.string.fact_duration) to if (input.durationUs > 0) secondsLabel(input.durationUs) else "–",
+                    stringResource(R.string.fact_bytes) to if (input.sizeBytes > 0) bytesLabel(input.sizeBytes) else "–",
                 ),
             )
         }
@@ -385,7 +435,7 @@ private fun Editor(model: MainViewModel, input: MediaInfo, addFromGallery: () ->
             convertError?.let { FailureCard(it, enabled, onRetry = model::convert) }
         }
 
-        AddFiles("파일을 더 추가해 한꺼번에 변환", enabled, addFromGallery, addFromFiles)
+        AddFiles(stringResource(R.string.add_files_single), enabled, addFromGallery, addFromFiles)
 
         Options(model, input, enabled)
         Spacer(Modifier.height(128.dp))
@@ -428,17 +478,17 @@ internal fun InfoStrip(facts: List<Pair<String, String>>) {
 @Composable
 private fun FailureCard(detail: String, enabled: Boolean, onRetry: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().glass(28.dp, strong = true).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().glass(Look.RadiusCard, strong = true).padding(Look.SpaceLg),
+        verticalArrangement = Arrangement.spacedBy(Look.SpaceMd),
     ) {
-        Text("변환하지 못했어요", color = Look.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text(detail, color = Look.Faint, fontSize = 12.sp)
+        Text(stringResource(R.string.failure_title), color = Look.Ink, fontSize = Look.TypeEmphasis, fontWeight = FontWeight.SemiBold)
+        Text(detail, color = Look.Faint, fontSize = Look.TypeCaption)
         Box(
             Modifier.fillMaxWidth().height(60.dp).clip(CircleShape).background(Look.Accent)
-                .pressable(enabled = enabled, onClickLabel = "변환 다시 시도", onClick = onRetry),
+                .pressable(enabled = enabled, onClickLabel = stringResource(R.string.cd_retry_convert), onClick = onRetry),
             contentAlignment = Alignment.Center,
         ) {
-            Text("다시 시도", color = Look.Base, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.action_retry), color = Look.Base, fontSize = Look.TypeCta, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -446,20 +496,20 @@ private fun FailureCard(detail: String, enabled: Boolean, onRetry: () -> Unit) {
 @Composable
 private fun ResultCard(result: ConvertResult, input: MediaInfo, savedTo: String?, enabled: Boolean, onSave: () -> Unit, onShare: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Look.RadiusCard))
             .background(Brush.linearGradient(listOf(Look.Violet.copy(alpha = 0.28f), Look.Pink.copy(alpha = 0.16f))))
-            .border(BorderStroke(1.dp, Look.Edge), RoundedCornerShape(28.dp)).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .border(BorderStroke(1.dp, Look.Edge), RoundedCornerShape(Look.RadiusCard)).padding(Look.SpaceLg),
+        verticalArrangement = Arrangement.spacedBy(Look.SpaceMd),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(bytesLabel(result.bytes), color = Look.Ink, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Look.SpaceXs)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
+                    Text(bytesLabel(result.bytes), color = Look.Ink, fontSize = Look.TypeMetric, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
                     if (input.sizeBytes > 0) {
                         val change = ((result.bytes - input.sizeBytes) * 100.0 / input.sizeBytes).roundToInt()
                         val tint = if (change <= 0) Look.Good else Look.Warn
-                        Box(Modifier.clip(CircleShape).background(tint.copy(alpha = 0.18f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                            Text((if (change <= 0) "−" else "+") + "${abs(change)}%", color = tint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Box(Modifier.clip(CircleShape).background(tint.copy(alpha = 0.18f)).padding(horizontal = Look.SpaceMd, vertical = Look.SpaceXs)) {
+                            Text((if (change <= 0) "−" else "+") + "${abs(change)}%", color = tint, fontSize = Look.TypeCaption, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -468,25 +518,25 @@ private fun ResultCard(result: ConvertResult, input: MediaInfo, savedTo: String?
                     if (result.attempts > 1) "${result.attempts}번 시도" else null,
                     if (result.detail == "Gifski") "Gifski" else null,
                 ).joinToString(" · ")
-                Text(facts, color = Look.Dim, fontSize = 13.sp)
+                Text(facts, color = Look.Dim, fontSize = Look.TypeCaption)
                 Text(
-                    if (savedTo != null) "✓ $savedTo 에 저장됨" else "저장되지 않음",
-                    color = if (savedTo != null) Look.Good else MaterialTheme.colorScheme.error, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    if (savedTo != null) "✓ $savedTo 에 저장됨" else stringResource(R.string.result_not_saved),
+                    color = if (savedTo != null) Look.Good else MaterialTheme.colorScheme.error, fontSize = Look.TypeCaption, fontWeight = FontWeight.Normal,
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
-                Box(Modifier.clip(CircleShape).background(Look.Ink).pressable(enabled = enabled, onClickLabel = "결과 공유", onClick = onShare).padding(horizontal = 22.dp, vertical = 12.dp)) {
-                    Text("공유", color = Look.Base, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(Look.SpaceSm), horizontalAlignment = Alignment.End) {
+                Box(Modifier.clip(CircleShape).background(Look.Ink).pressable(enabled = enabled, onClickLabel = "결과 공유", onClick = onShare).padding(horizontal = Look.SpaceXl, vertical = Look.SpaceMd)) {
+                    Text(stringResource(R.string.action_share), color = Look.Base, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
                 }
                 if (savedTo == null) {
-                    Box(Modifier.glass(22.dp, strong = true).pressable(enabled = enabled, onClickLabel = "다시 저장", onClick = onSave).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text("다시 저장", color = Look.Ink, fontSize = 14.sp)
+                    Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = stringResource(R.string.action_save_again), onClick = onSave).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceMd)) {
+                        Text(stringResource(R.string.action_save_again), color = Look.Ink, fontSize = Look.TypeBody)
                     }
                 }
             }
         }
         if (result.overLimit) {
-            Text("용량 제한 안으로 줄이지 못했습니다. 구간을 줄이거나 FPS를 낮춰 보세요.", color = Look.Warn, fontSize = 13.sp)
+            Text(stringResource(R.string.result_over_limit), color = Look.Warn, fontSize = Look.TypeCaption)
         }
     }
 }
@@ -497,10 +547,10 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
     val all = batch ?: listOf(input)
 
     GlassCard(Modifier.fillMaxWidth()) {
-        Caption("변환할 형식")
+        Caption(stringResource(R.string.option_format))
         Segmented(Format.entries.map { it.label to it }, options.target, enabled, Modifier.fillMaxWidth(), onSelect = model::setTarget)
         model.autoDecisionNote?.let { note ->
-            Text(note, color = Look.Dim, fontSize = 12.sp)
+            Text(note, color = Look.Dim, fontSize = Look.TypeCaption)
         }
     }
 
@@ -508,39 +558,39 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
         if (batch == null) {
             // Each choice shows the picture size it produces; the number picked is the longer side.
             PillRow(
-                "크기",
-                listOf("원본 ${input.width}×${input.height}" to 0) + listOf(1080, 720, 480, 360, 240)
+                stringResource(R.string.option_size),
+                listOf("${stringResource(R.string.option_size_original)} ${input.width}×${input.height}" to 0) + listOf(1080, 720, 480, 360, 240)
                     .filter { it < max(input.width, input.height) }
                     .map { side -> Converter.outputSize(input.width, input.height, side, 1f).let { (w, h) -> "$w×$h" } to side },
                 options.maxSide, enabled,
             ) { side -> model.update { it.copy(maxSide = side) } }
         } else {
             // Files of different shapes: the number is the longer side, and smaller files stay as they are.
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
                 PillRow(
-                    "크기",
-                    listOf("원본" to 0) + listOf(1080, 720, 480, 360, 240).map { "${it}px" to it },
+                    stringResource(R.string.option_size),
+                    listOf(stringResource(R.string.option_size_original) to 0) + listOf(1080, 720, 480, 360, 240).map { "${it}px" to it },
                     options.maxSide, enabled,
                 ) { side -> model.update { it.copy(maxSide = side) } }
-                Text("가로세로 중 긴 쪽을 이 크기로 줄입니다. 더 작은 파일은 그대로 둡니다", color = Look.Faint, fontSize = 12.sp)
+                Text(stringResource(R.string.option_size_batch_hint), color = Look.Faint, fontSize = Look.TypeCaption)
             }
         }
 
         PillRow(
-            "초당 프레임",
-            listOf("원본" to 0) + listOf(30, 24, 15, 10).filter { fps -> all.any { fps < it.frameRate + 0.5f } }.map { "$it" to it },
+            stringResource(R.string.option_fps),
+            listOf(stringResource(R.string.option_size_original) to 0) + listOf(30, 24, 15, 10).filter { fps -> all.any { fps < it.frameRate + 0.5f } }.map { "$it" to it },
             options.fps, enabled,
         ) { fps -> model.update { it.copy(fps = fps) } }
 
         // Gifski is offered as a fourth quality level when it was built into the app.
         val qualities = Quality.entries.map { it.label to (it to false) } +
-            if (options.target == Format.GIF && model.gifskiAvailable) listOf("최고 (느림)" to (Quality.HIGH to true)) else emptyList()
-        PillRow("화질", qualities, options.quality to (options.gifski && options.target == Format.GIF), enabled) { (quality, gifski) ->
+            if (options.target == Format.GIF && model.gifskiAvailable) listOf(stringResource(R.string.option_quality_gifski) to (Quality.HIGH to true)) else emptyList()
+        PillRow(stringResource(R.string.option_quality), qualities, options.quality to (options.gifski && options.target == Format.GIF), enabled) { (quality, gifski) ->
             model.update { it.copy(quality = quality, gifski = gifski) }
         }
 
         PillRow(
-            "속도",
+            stringResource(R.string.option_speed),
             listOf("0.5×" to 0.5f, "0.75×" to 0.75f, "1×" to 1f, "1.25×" to 1.25f, "1.5×" to 1.5f, "2×" to 2f, "3×" to 3f),
             options.speed, enabled,
         ) { speed -> model.update { it.copy(speed = speed) } }
@@ -552,10 +602,10 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
         val end = min(options.endUs, input.durationUs) / 1e6f
         GlassCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Caption("구간", Modifier.weight(1f))
+                Caption(stringResource(R.string.option_trim), Modifier.weight(1f))
                 Text(
                     "${tenths(start)} – ${tenths(end)}초  ·  ${tenths((end - start) / options.speed)}초 분량",
-                    color = Look.Pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    color = Look.Pink, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold,
                 )
             }
             RangeSlider(
@@ -577,11 +627,11 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
 
     GlassCard(Modifier.fillMaxWidth().animateContentSize()) {
         PillRow(
-            "용량 제한", listOf("없음" to 0L, "8MB" to 8_000_000L, "10MB" to 10_000_000L, "25MB" to 25_000_000L), options.targetBytes, enabled,
+            stringResource(R.string.option_limit), listOf(stringResource(R.string.option_limit_none) to 0L, "8MB" to 8_000_000L, "10MB" to 10_000_000L, "25MB" to 25_000_000L), options.targetBytes, enabled,
         ) { bytes -> model.update { it.copy(targetBytes = bytes) } }
 
         if (options.target == Format.MP4 && all.any { it.kind != Format.MP4 }) {
-            PillRow("투명한 부분의 배경", listOf("흰색" to 0xFFFFFF, "검정" to 0x000000), options.background, enabled) { color ->
+            PillRow(stringResource(R.string.option_bg), listOf(stringResource(R.string.option_bg_white) to 0xFFFFFF, stringResource(R.string.option_bg_black) to 0x000000), options.background, enabled) { color ->
                 model.update { it.copy(background = color) }
             }
         }
@@ -589,9 +639,9 @@ private fun Options(model: MainViewModel, input: MediaInfo, enabled: Boolean, ba
         if (options.target == Format.MP4 && all.any { it.hasAudio }) {
             val possible = options.speed == 1f
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Caption("소리 유지")
-                    if (!possible) Text("속도를 바꾸면 소리는 빠집니다", color = Look.Faint, fontSize = 12.sp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Look.SpaceXs)) {
+                    Caption(stringResource(R.string.option_audio))
+                    if (!possible) Text(stringResource(R.string.option_audio_speed_hint), color = Look.Faint, fontSize = Look.TypeCaption)
                 }
                 Switch(
                     checked = options.keepAudio && possible,
@@ -627,20 +677,20 @@ private fun Notice(model: MainViewModel, modifier: Modifier) {
         var last by remember { mutableStateOf("") }
         if (text != null) last = text
         Row(
-            Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(Look.Ink)
-                .pressable(onClickLabel = "알림 닫기", onClick = model::dismissNotice).padding(horizontal = 20.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Look.RadiusControl)).background(Look.Ink)
+                .pressable(onClickLabel = stringResource(R.string.cd_dismiss_notice), onClick = model::dismissNotice).padding(horizontal = Look.SpaceLg, vertical = Look.SpaceMd),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Look.SpaceMd),
         ) {
-            Text(last, color = Look.Base, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(last, color = Look.Base, fontSize = Look.TypeBody, lineHeight = 20.sp, fontWeight = FontWeight.Normal, modifier = Modifier.weight(1f))
             if (model.canUndoClear) {
                 Box(
                     Modifier.height(48.dp).clip(CircleShape).background(Look.Base.copy(alpha = 0.12f))
-                        .pressable(onClickLabel = "지우기 되돌리기", onClick = model::undoClear)
-                        .padding(horizontal = 16.dp),
+                        .pressable(onClickLabel = stringResource(R.string.cd_undo_clear), onClick = model::undoClear)
+                        .padding(horizontal = Look.SpaceLg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("되돌리기", color = Look.Base, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_undo), color = Look.Base, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -656,13 +706,12 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
             .background(Brush.verticalGradient(listOf(Color.Transparent, Look.Base.copy(alpha = 0.92f), Look.Base)))
             .navigationBarsPadding().padding(start = 18.dp, end = 18.dp, top = 26.dp, bottom = 14.dp),
     ) {
-        AnimatedContent(busy != null, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "action") { working ->
+        AnimatedContent(busy != null, transitionSpec = { fadeIn(tween(Look.MotionEnter)) togetherWith fadeOut(tween(Look.MotionPress)) }, label = "action") { working ->
             if (!working || busy == null) {
                 val count = model.batch?.size
                 val ctaLabel = (if (count != null) "${count}개 " else "") + "${model.options.target.label}로 변환"
                 Box(
                     Modifier.fillMaxWidth().height(60.dp)
-                        .shadow(28.dp, CircleShape, ambientColor = Look.Pink, spotColor = Look.Violet)
                         .clip(CircleShape).background(Look.Accent)
                         .pressable(onClickLabel = ctaLabel) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -672,24 +721,24 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
                 ) {
                     Text(
                         ctaLabel,
-                        color = Look.Base, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = Look.Base, fontSize = Look.TypeCta, fontWeight = FontWeight.Bold,
                     )
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Look.SpaceMd)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
                         val known = busy.progress
-                        val fraction by animateFloatAsState(known ?: 1f, tween(160, easing = LinearEasing), label = "progress")
+                        val fraction by animateFloatAsState(known ?: 1f, tween(Look.MotionEnter, easing = LinearEasing), label = "progress")
                         val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
-                            0.3f, 0.75f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulseAlpha",
+                            0.3f, 0.75f, infiniteRepeatable(tween(Look.MotionCrossfade), RepeatMode.Reverse), label = "pulseAlpha",
                         )
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(busy.label, color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(busy.label, color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             if (known != null) {
-                                Text("${(known * 100).toInt()}%", color = Look.Dim, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text("${(known * 100).toInt()}%", color = Look.Dim, fontSize = Look.TypeBody, fontWeight = FontWeight.Bold)
                             }
                         }
-                        Box(Modifier.fillMaxWidth().height(12.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f))) {
+                        Box(Modifier.fillMaxWidth().height(Look.SpaceMd).clip(CircleShape).background(Color.White.copy(alpha = 0.1f))) {
                             Box(
                                 Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(fraction.coerceIn(0.02f, 1f))
                                     .background(Look.Accent, alpha = if (known == null) pulse else 1f),
@@ -697,8 +746,8 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
                         }
                     }
                     if (busy.cancellable) {
-                        Box(Modifier.size(60.dp).glass(30.dp, strong = true).pressable(onClickLabel = "작업 취소", onClick = model::cancel), contentAlignment = Alignment.Center) {
-                            Text("취소", color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Box(Modifier.size(60.dp).glass(Look.RadiusPill, strong = true).pressable(onClickLabel = stringResource(R.string.cd_cancel_work), onClick = model::cancel), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.action_cancel), color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Normal)
                         }
                     }
                 }
@@ -711,14 +760,14 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
 @Composable
 private fun AddFiles(title: String, enabled: Boolean, addFromGallery: () -> Unit, addFromFiles: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().glass(24.dp).padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().glass(Look.RadiusControl).padding(start = Look.SpaceLg, end = Look.SpaceMd, top = Look.SpaceMd, bottom = Look.SpaceMd),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("＋  $title", color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((label, action) in listOf("갤러리" to addFromGallery, "파일" to addFromFiles)) {
-                Box(Modifier.glass(18.dp, strong = true).pressable(enabled = enabled, onClickLabel = "$label 에서 추가", onClick = action).padding(horizontal = 13.dp, vertical = 8.dp)) {
-                    Text(label, color = Look.Ink, fontSize = 13.sp)
+        Text("＋  $title", color = Look.Ink, fontSize = Look.TypeBody, fontWeight = FontWeight.Normal, modifier = Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(Look.SpaceSm)) {
+            for ((label, action) in listOf(stringResource(R.string.action_gallery) to addFromGallery, stringResource(R.string.action_files) to addFromFiles)) {
+                Box(Modifier.glass(Look.RadiusControl, strong = true).pressable(enabled = enabled, onClickLabel = "$label 에서 추가", onClick = action).padding(horizontal = Look.SpaceMd, vertical = Look.SpaceSm)) {
+                    Text(label, color = Look.Ink, fontSize = Look.TypeBody)
                 }
             }
         }
@@ -789,10 +838,22 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
             }
         }
 
-        Column(Modifier.fillMaxWidth().glass(28.dp).padding(vertical = 8.dp)) {
-            Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().glass(Look.RadiusCard).padding(vertical = Look.SpaceSm)) {
+            Row(Modifier.padding(start = Look.SpaceLg, end = Look.SpaceLg, top = Look.SpaceSm, bottom = Look.SpaceXs), verticalAlignment = Alignment.CenterVertically) {
                 Caption("파일 ${batch.size}개", Modifier.weight(1f))
-                if (enabled) Text("모두 지우기", color = Look.Dim, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).pressable(onClickLabel = "목록 모두 지우기", onClick = model::reset).padding(6.dp))
+                if (enabled) {
+                    Text(
+                        stringResource(R.string.action_clear_all), color = Look.Dim, fontSize = Look.TypeBody,
+                        modifier = Modifier.clip(CircleShape).pressable(onClickLabel = stringResource(R.string.cd_clear_all), onClick = model::reset).padding(Look.SpaceSm),
+                    )
+                }
+            }
+            if (batch.size >= 10) {
+                Text(
+                    stringResource(R.string.batch_large_warn),
+                    color = Look.Warn, fontSize = Look.TypeCaption,
+                    modifier = Modifier.padding(horizontal = Look.SpaceLg, vertical = Look.SpaceXs),
+                )
             }
             batch.forEachIndexed { index, item ->
                 if (index > 0) Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
