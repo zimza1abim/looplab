@@ -193,13 +193,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         batch = items.map { it.copy(state = ItemState.Waiting) }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val total = items.size
-        busy = Busy("1/$total 변환 중", 0f, true)
+        busy = Busy("0/$total 완료", 0f, true)
         worker.execute {
             converter.clearOutputs()
             val done = AtomicInteger(0)
             val failures = AtomicInteger(0)
             val cancelledCount = AtomicInteger(0)
             val completed = AtomicInteger(0)
+            val activeCount = AtomicInteger(0)
             val progressLock = Any()
             val fractions = FloatArray(total)
             var lastBusyPostNs = 0L
@@ -213,8 +214,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     lastBusyPostNs = now
                     var sum = 0f
                     for (f in fractions) sum += f
-                    val current = min(completed.get() + 1, total)
-                    label = "$current/$total 변환 중"
+                    val doneNow = completed.get()
+                    val runningNow = activeCount.get()
+                    label = if (runningNow > 0) "$doneNow/$total 완료 · ${runningNow}개 변환 중" else "$doneNow/$total 완료"
                     progress = (sum / total).coerceIn(0f, 1f)
                 }
                 main.post { if (busy != null) busy = Busy(label, progress, true) }
@@ -229,44 +231,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             cancelledCount.incrementAndGet()
                             return@submit
                         }
-                        setState(item.id, ItemState.Running(0f))
-                        postBusy(force = true)
-                        var lastItemPostNs = 0L
-                        val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
-                        val outcome = runCatching {
-                            converter.convert(item.info, chosen, name, { fraction, _ ->
-                                val clamped = fraction.coerceIn(0f, 1f)
-                                val now = System.nanoTime()
-                                if (now - lastItemPostNs >= 100_000_000L) {
-                                    lastItemPostNs = now
-                                    setState(item.id, ItemState.Running(clamped))
-                                }
-                                synchronized(progressLock) { fractions[index] = clamped }
-                                postBusy(force = false)
-                            }, cancelRequested::get)
-                        }
-                        val error = outcome.exceptionOrNull()
-                        if (error is Cancelled) {
-                            setState(item.id, ItemState.Waiting)
-                            cancelledCount.incrementAndGet()
+                        activeCount.incrementAndGet()
+                        try {
+                            setState(item.id, ItemState.Running(0f))
                             postBusy(force = true)
-                            return@submit
-                        }
-                        if (error != null) {
-                            failures.incrementAndGet()
+                            var lastItemPostNs = 0L
+                            val name = "Looplab_${stamp}_" + (index + 1).toString().padStart(2, '0')
+                            val outcome = runCatching {
+                                converter.convert(item.info, chosen, name, { fraction, _ ->
+                                    val clamped = fraction.coerceIn(0f, 1f)
+                                    val now = System.nanoTime()
+                                    if (now - lastItemPostNs >= 100_000_000L) {
+                                        lastItemPostNs = now
+                                        setState(item.id, ItemState.Running(clamped))
+                                    }
+                                    synchronized(progressLock) { fractions[index] = clamped }
+                                    postBusy(force = false)
+                                }, cancelRequested::get)
+                            }
+                            val error = outcome.exceptionOrNull()
+                            if (error is Cancelled) {
+                                setState(item.id, ItemState.Waiting)
+                                cancelledCount.incrementAndGet()
+                                return@submit
+                            }
+                            if (error != null) {
+                                failures.incrementAndGet()
+                                synchronized(progressLock) { fractions[index] = 1f }
+                                completed.incrementAndGet()
+                                setState(item.id, ItemState.Failed(error.message ?: "변환하지 못했습니다"))
+                                return@submit
+                            }
+                            val converted = outcome.getOrThrow()
+                            val saved = runCatching { synchronized(saveLock) { saveToGallery(converted) } }.getOrNull()
+                            if (saved == null) failures.incrementAndGet() else done.incrementAndGet()
                             synchronized(progressLock) { fractions[index] = 1f }
                             completed.incrementAndGet()
-                            setState(item.id, ItemState.Failed(error.message ?: "변환하지 못했습니다"))
+                            setState(item.id, ItemState.Done(converted, saved))
+                        } finally {
+                            activeCount.decrementAndGet()
                             postBusy(force = true)
-                            return@submit
                         }
-                        val converted = outcome.getOrThrow()
-                        val saved = runCatching { synchronized(saveLock) { saveToGallery(converted) } }.getOrNull()
-                        if (saved == null) failures.incrementAndGet() else done.incrementAndGet()
-                        synchronized(progressLock) { fractions[index] = 1f }
-                        completed.incrementAndGet()
-                        setState(item.id, ItemState.Done(converted, saved))
-                        postBusy(force = true)
                     }
                 }
                 for (future in futures) {

@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -50,7 +54,7 @@ internal object Look {
     val Base = Color(0xFF09090D)
     val Ink = Color(0xFFF5F4FA)
     val Dim = Color(0xFFA09EB2)
-    val Faint = Color(0xFF6E6C80)
+    val Faint = Color(0xFF78768C)
     val Violet = Color(0xFF8E7CFF)
     val Pink = Color(0xFFFF6FB1)
     val Good = Color(0xFF4FE0A0)
@@ -64,14 +68,32 @@ internal object Look {
 }
 
 /** Shrinks slightly while pressed, and runs [onClick] on release. */
-internal fun Modifier.pressable(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+internal fun Modifier.pressable(
+    enabled: Boolean = true,
+    role: Role? = Role.Button,
+    onClickLabel: String? = null,
+    contentDescription: String? = null,
+    onClick: () -> Unit,
+): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "press")
-    graphicsLayer {
+    val base = if (contentDescription != null) {
+        semantics(mergeDescendants = true) { this.contentDescription = contentDescription }
+    } else {
+        Modifier
+    }
+    base.graphicsLayer {
         scaleX = scale
         scaleY = scale
-    }.clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+    }.clickable(
+        interactionSource = source,
+        indication = null,
+        enabled = enabled,
+        onClickLabel = onClickLabel,
+        role = role,
+        onClick = onClick,
+    )
 }
 
 internal fun Modifier.glass(corner: Dp, strong: Boolean = false): Modifier =
@@ -101,7 +123,7 @@ internal fun <T> Segmented(
     selected: T,
     enabled: Boolean,
     modifier: Modifier = Modifier,
-    height: Dp = 46.dp,
+    height: Dp = 48.dp,
     onSelect: (T) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -115,14 +137,20 @@ internal fun <T> Segmented(
                 val active = value == selected
                 val color by animateColorAsState(if (active) Look.Base else Look.Dim, label = "segment")
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape).clickable(
-                        enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    ) {
-                        if (!active) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(value)
-                        }
-                    },
+                    Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                        .semantics { this.selected = active }
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = "$label 선택",
+                            role = Role.Tab,
+                        ) {
+                            if (!active) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(value)
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(label, color = color, fontSize = 15.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
@@ -147,12 +175,14 @@ internal fun <T> PillRow(title: String, items: List<Pair<String, T>>, selected: 
                 val background by animateColorAsState(if (active) Look.Ink else Color.White.copy(alpha = 0.08f), label = "pill")
                 val foreground by animateColorAsState(if (active) Look.Base else Look.Ink, label = "pillText")
                 Box(
-                    Modifier.height(40.dp).clip(CircleShape).background(background).pressable(enabled) {
-                        if (!active) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(value)
-                        }
-                    }.padding(horizontal = 17.dp),
+                    Modifier.height(48.dp).clip(CircleShape).background(background)
+                        .semantics { this.selected = active }
+                        .pressable(enabled = enabled, role = Role.RadioButton, onClickLabel = "$title $label 선택") {
+                            if (!active) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(value)
+                            }
+                        }.padding(horizontal = 17.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(label, color = foreground, fontSize = 14.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)

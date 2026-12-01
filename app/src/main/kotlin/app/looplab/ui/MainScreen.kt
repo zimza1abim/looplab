@@ -75,6 +75,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -174,7 +177,7 @@ private fun Backdrop(ambient: List<Int>) {
     val drift by rememberInfiniteTransition(label = "drift").animateFloat(
         0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "driftValue",
     )
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().clearAndSetSemantics { }) {
         val reach = size.width * 1.05f
         fun glow(color: Color, strength: Float, x: Float, y: Float) = drawRect(
             Brush.radialGradient(listOf(color.copy(alpha = strength), Color.Transparent), Offset(size.width * x, size.height * y), reach),
@@ -207,7 +210,7 @@ private fun Header(hasInput: Boolean, enabled: Boolean, pickFromGallery: () -> U
 
 @Composable
 private fun HeaderButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(Modifier.glass(20.dp, strong = true).pressable(enabled, onClick).padding(horizontal = 16.dp, vertical = 9.dp)) {
+    Box(Modifier.glass(20.dp, strong = true).pressable(enabled = enabled, onClickLabel = "$label 열기", onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp)) {
         Text(label, color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
@@ -264,7 +267,11 @@ private fun EmptyState(
         Spacer(Modifier.height(12.dp))
         // A copied link or image: the quickest way in from a browser.
         Box(
-            Modifier.fillMaxWidth().glass(30.dp).pressable(busy == null || busy.cancellable) { if (busy == null) paste() else cancel() }
+            Modifier.fillMaxWidth().glass(30.dp)
+                .pressable(
+                    enabled = busy == null || busy.cancellable,
+                    onClickLabel = if (busy?.cancellable == true) "취소" else "클립보드에서 붙여넣기",
+                ) { if (busy == null) paste() else cancel() }
                 .padding(vertical = 18.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -280,10 +287,10 @@ private fun EmptyState(
 @Composable
 private fun PickTile(title: String, caption: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier, glyph: DrawScope.() -> Unit) {
     Column(
-        modifier.glass(30.dp).pressable(enabled, onClick).padding(vertical = 24.dp),
+        modifier.glass(30.dp).pressable(enabled = enabled, onClickLabel = "$title 열기", onClick = onClick).padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Canvas(Modifier.size(34.dp)) { glyph() }
+        Canvas(Modifier.size(34.dp).clearAndSetSemantics { }) { glyph() }
         Spacer(Modifier.height(12.dp))
         Text(title, color = Look.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(caption, color = Look.Dim, fontSize = 13.sp)
@@ -296,7 +303,7 @@ private fun LoopGlyph(fast: Boolean, modifier: Modifier = Modifier) {
     val turn by rememberInfiniteTransition(label = "loop").animateFloat(
         0f, 360f, infiniteRepeatable(tween(if (fast) 1100 else 8000, easing = LinearEasing), RepeatMode.Restart), label = "turn",
     )
-    Canvas(modifier) {
+    Canvas(modifier.semantics { contentDescription = if (fast) "불러오는 중" else "Looplab 로고" }) {
         val stroke = size.minDimension * 0.12f
         rotate(turn) {
             drawArc(Look.Accent, -90f, 270f, false, Offset(stroke / 2, stroke / 2), Size(size.width - stroke, size.height - stroke), style = Stroke(stroke, cap = StrokeCap.Round))
@@ -345,7 +352,7 @@ private fun Editor(model: MainViewModel, input: MediaInfo, addFromGallery: () ->
 
         // Facts sit under the picture, never on it.
         if (result != null) {
-            Segmented(listOf("결과" to false, "원본" to true), showOriginal, enabled = true, modifier = Modifier.fillMaxWidth(), height = 42.dp) {
+            Segmented(listOf("결과" to false, "원본" to true), showOriginal, enabled = true, modifier = Modifier.fillMaxWidth(), height = 48.dp) {
                 showOriginal = it
             }
         }
@@ -426,11 +433,11 @@ private fun ResultCard(result: ConvertResult, input: MediaInfo, savedTo: String?
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
-                Box(Modifier.clip(CircleShape).background(Look.Ink).pressable(enabled, onShare).padding(horizontal = 22.dp, vertical = 12.dp)) {
+                Box(Modifier.clip(CircleShape).background(Look.Ink).pressable(enabled = enabled, onClickLabel = "결과 공유", onClick = onShare).padding(horizontal = 22.dp, vertical = 12.dp)) {
                     Text("공유", color = Look.Base, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
                 if (savedTo == null) {
-                    Box(Modifier.glass(22.dp, strong = true).pressable(enabled, onSave).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Box(Modifier.glass(22.dp, strong = true).pressable(enabled = enabled, onClickLabel = "다시 저장", onClick = onSave).padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text("다시 저장", color = Look.Ink, fontSize = 14.sp)
                     }
                 }
@@ -576,7 +583,7 @@ private fun Notice(model: MainViewModel, modifier: Modifier) {
         if (text != null) last = text
         Box(
             Modifier.fillMaxWidth().shadow(18.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp)).background(Look.Ink)
-                .pressable { model.message = null }.padding(horizontal = 20.dp, vertical = 15.dp),
+                .pressable(onClickLabel = "알림 닫기") { model.message = null }.padding(horizontal = 20.dp, vertical = 15.dp),
         ) {
             Text(last, color = Look.Base, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
         }
@@ -594,20 +601,21 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
     ) {
         AnimatedContent(busy != null, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "action") { working ->
             if (!working || busy == null) {
+                val count = model.batch?.size
+                val ctaLabel = (if (count != null) "${count}개 " else "") + "${model.options.target.label}로 변환"
                 Box(
                     Modifier.fillMaxWidth().height(60.dp)
                         .shadow(28.dp, CircleShape, ambientColor = Look.Pink, spotColor = Look.Violet)
                         .clip(CircleShape).background(Look.Accent)
-                        .pressable {
+                        .pressable(onClickLabel = ctaLabel) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (model.batch != null) model.convertAll() else model.convert()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val count = model.batch?.size
                     Text(
-                        (if (count != null) "${count}개 " else "") + "${model.options.target.label}로 변환",
-                        color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        ctaLabel,
+                        color = Look.Base, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                     )
                 }
             } else {
@@ -628,7 +636,7 @@ private fun ActionBar(model: MainViewModel, busy: Busy?) {
                         )
                     }
                     if (busy.cancellable) {
-                        Box(Modifier.size(60.dp).glass(30.dp, strong = true).pressable(onClick = model::cancel), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(60.dp).glass(30.dp, strong = true).pressable(onClickLabel = "작업 취소", onClick = model::cancel), contentAlignment = Alignment.Center) {
                             Text("취소", color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     }
@@ -648,7 +656,7 @@ private fun AddFiles(title: String, enabled: Boolean, addFromGallery: () -> Unit
         Text("＋  $title", color = Look.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((label, action) in listOf("갤러리" to addFromGallery, "파일" to addFromFiles)) {
-                Box(Modifier.glass(18.dp, strong = true).pressable(enabled, action).padding(horizontal = 13.dp, vertical = 8.dp)) {
+                Box(Modifier.glass(18.dp, strong = true).pressable(enabled = enabled, onClickLabel = "$label 에서 추가", onClick = action).padding(horizontal = 13.dp, vertical = 8.dp)) {
                     Text(label, color = Look.Ink, fontSize = 13.sp)
                 }
             }
@@ -712,7 +720,7 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
                     if (folders.isNotEmpty()) Text("✓ ${folders.joinToString(", ")} 에 저장됨", color = Look.Good, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Box(
-                    Modifier.clip(CircleShape).background(Look.Ink).pressable { model.shareAllIntent()?.let(context::startActivity) }
+                    Modifier.clip(CircleShape).background(Look.Ink).pressable(onClickLabel = "모두 공유") { model.shareAllIntent()?.let(context::startActivity) }
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                 ) {
                     Text("모두 공유", color = Look.Base, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -723,7 +731,7 @@ private fun BatchEditor(model: MainViewModel, batch: List<BatchItem>, addFromGal
         Column(Modifier.fillMaxWidth().glass(28.dp).padding(vertical = 8.dp)) {
             Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Caption("파일 ${batch.size}개", Modifier.weight(1f))
-                if (enabled) Text("모두 지우기", color = Look.Dim, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).pressable(onClick = model::reset).padding(6.dp))
+                if (enabled) Text("모두 지우기", color = Look.Dim, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).pressable(onClickLabel = "목록 모두 지우기", onClick = model::reset).padding(6.dp))
             }
             batch.forEachIndexed { index, item ->
                 if (index > 0) Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.06f)))
@@ -744,7 +752,7 @@ private fun BatchRow(index: Int, item: BatchItem, selected: Boolean, enabled: Bo
     val state = item.state
     Column(
         Modifier.fillMaxWidth().background(if (selected) Color.White.copy(alpha = 0.06f) else Color.Transparent)
-            .pressable(onClick = onSelect).padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            .pressable(onClickLabel = "${info.displayName.ifEmpty { "파일 ${index + 1}" }} 미리보기", onClick = onSelect).padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -774,8 +782,14 @@ private fun BatchRow(index: Int, item: BatchItem, selected: Boolean, enabled: Bo
                 is ItemState.Failed -> Text("실패", color = Look.Warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             if (enabled) {
-                Box(Modifier.size(36.dp).clip(CircleShape).pressable(onClick = onRemove), contentAlignment = Alignment.Center) {
-                    Text("✕", color = Look.Faint, fontSize = 14.sp)
+                val itemName = info.displayName.ifEmpty { "파일 ${index + 1}" }
+                Box(
+                    Modifier.size(48.dp).pressable(contentDescription = "$itemName 삭제", onClickLabel = "항목 삭제", onClick = onRemove),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(36.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                        Text("✕", color = Look.Faint, fontSize = 14.sp)
+                    }
                 }
             } else {
                 Spacer(Modifier.width(10.dp))
