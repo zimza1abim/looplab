@@ -1,6 +1,8 @@
 <div align="center">
 
-# ➰ Looplab
+<img src="docs/app-icon.png" width="120" height="120" alt="Looplab app icon">
+
+# Looplab ➰
 
 **Convert GIF, WebP and MP4 on your Android phone. Nothing is uploaded, and the app needs no storage permission.**
 
